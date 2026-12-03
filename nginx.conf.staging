@@ -3,9 +3,10 @@
 #
 # Template: new-wp-sage.sh replaces these placeholders for each project:
 #   __PROJECT__    project slug (folder on the server: /srv/docker/__PROJECT__)
-#   __DOMAIN__     staging domain (CADDY_PRODUCTION_DOMAIN)
+#   __DOMAIN__     staging domain (STAGING_DOMAIN, e.g. beta.<project>.tm-studio.co.uk)
 #   __APP_PORT__   port the WordPress container listens on (127.0.0.1)
 #   __PMA_PORT__   port the phpMyAdmin container listens on (127.0.0.1)
+#   __LIVE_DOMAIN__  production (live) domain (CADDY_PRODUCTION_DOMAIN), for the optional media offload
 #
 # test configuration via `sudo nginx -t`
 # load changes via `sudo systemctl reload nginx`
@@ -27,6 +28,34 @@ server {
   location ~ /\.(?!well-known/) {
     return 404;
   }
+
+  # ── Media offload (optional): serve local uploads if present, else pull from live ──
+  # Uncomment both blocks. The live (production) domain is already filled in by the script.
+  # Verify the path on the server:  realpath ./wordpress/wp-content/uploads
+  # Plain prefix (not ^~) on purpose, so the hidden-files rule above still applies.
+  #
+  # location /wp-content/uploads/ {
+  #   root /srv/docker/__PROJECT__/wordpress;
+  #   try_files $uri @live_uploads;
+  # }
+  #
+  # # The live host is resolved at request time (resolver + variable), not when Nginx
+  # # starts. With a literal hostname in proxy_pass, a DNS failure for the live site
+  # # stops Nginx from starting or reloading, which takes down every site on the server.
+  # location @live_uploads {
+  #   resolver 1.1.1.1 8.8.8.8 valid=300s ipv6=off;
+  #   resolver_timeout 5s;
+  #
+  #   set $live_host __LIVE_DOMAIN__;
+  #
+  #   proxy_pass https://$live_host;   # use http:// if the live site doesn't serve media over HTTPS
+  #   proxy_ssl_server_name on;        # send SNI (most HTTPS hosts and CDNs need it)
+  #   proxy_set_header Host $live_host;
+  #
+  #   proxy_connect_timeout 5s;
+  #   proxy_read_timeout 15s;
+  #   proxy_send_timeout 15s;
+  # }
 
   location / {
     proxy_pass http://127.0.0.1:__APP_PORT__;

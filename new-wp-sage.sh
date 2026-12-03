@@ -24,6 +24,8 @@ DEFAULT_THEME="codigo"
 DEFAULT_WP_USER="pablo.rica"
 DEFAULT_WP_EMAIL="pablo@codigo.co.uk"
 DEFAULT_GITHUB_ORG="pablorica"
+# Staging domain suggested for each project: beta.<slug>.<suffix>
+DEFAULT_STAGING_SUFFIX="tm-studio.co.uk"
 SAGE_PACKAGE="roots/sage"
 
 # Ports used in env.wordpress that get replaced per project
@@ -214,9 +216,20 @@ ask_secret MYSQL_PASSWORD      "MySQL password for the WordPress DB user"
 ask_secret MYSQL_ROOT_PASSWORD "MySQL root password"
 ask_yn MYSQL_LOWMEM "Use low-memory MySQL settings ($TEMPLATE_MYSQL_LOWMEM; recommended for local + small staging servers)?" y
 while :; do
-  ask PROD_DOMAIN "Production domain (CADDY_PRODUCTION_DOMAIN, e.g. beta.$PROJECT.tm-studio.co.uk)"
+  ask PROD_DOMAIN "Production (live) domain (CADDY_PRODUCTION_DOMAIN, e.g. productiondomain.com)"
   [[ $PROD_DOMAIN =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] && break
-  warn "Enter a domain like example.com (no https://)."; PROD_DOMAIN=''
+  warn "Enter a domain like productiondomain.com (no https://)."; PROD_DOMAIN=''
+done
+while :; do
+  ask STAGING_DOMAIN "Staging domain (Nginx/Apache staging configs)" "beta.$PROJECT.$DEFAULT_STAGING_SUFFIX"
+  if [[ ! $STAGING_DOMAIN =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+    warn "Enter a domain like beta.$PROJECT.$DEFAULT_STAGING_SUFFIX (no https://)."; STAGING_DOMAIN=''
+  elif [[ $STAGING_DOMAIN == "$PROD_DOMAIN" ]]; then
+    # Staging pulls missing uploads from the live domain: the same domain would fetch from itself
+    warn "The staging domain must be different from the production domain."; STAGING_DOMAIN=''
+  else
+    break
+  fi
 done
 
 ask_yn DO_WP_INSTALL "Install WordPress automatically (WP-CLI)?" y
@@ -279,6 +292,7 @@ cat <<EOF
     Theme         $( [[ $DO_SAGE == y ]] && echo "$THEME (Sage ${SAGE_VERSION:-latest stable})" || echo "no Sage (folder name $THEME used in .env / .gitignore)" )
     Ports         SSL $SSL_PORT · PMA $PMA_PORT · Node $NODE_PORT
     Production    $PROD_DOMAIN
+    Staging       $STAGING_DOMAIN  (media fallback from $PROD_DOMAIN, commented out)
     MySQL         $( [[ $MYSQL_LOWMEM == y ]] && echo "low-memory settings ($TEMPLATE_MYSQL_LOWMEM)" || echo "MySQL defaults" )
     WP install    $DO_WP_INSTALL${WP_ADMIN_USER:+ (user: $WP_ADMIN_USER, $WP_ADMIN_EMAIL)}
     ACF PRO       $DO_ACF
@@ -375,19 +389,21 @@ for conf in .gitignore nginx.conf.staging apache.conf.staging; do
   [[ -f $conf ]] || continue
   file_replace "$conf" "__THEME__"    "$THEME"
   file_replace "$conf" "__PROJECT__"  "$PROJECT"
-  file_replace "$conf" "__DOMAIN__"   "$PROD_DOMAIN"
+  file_replace "$conf" "__LIVE_DOMAIN__" "$PROD_DOMAIN"
+  file_replace "$conf" "__DOMAIN__"   "$STAGING_DOMAIN"
   file_replace "$conf" "__APP_PORT__" "$SSL_PORT"
   file_replace "$conf" "__PMA_PORT__" "$PMA_PORT"
-  # __LIVE_DOMAIN__ (optional media offload in Apache) is left for you to fill in
-  left=$(grep -o '__[A-Z_]*__' "$conf" | grep -v '__LIVE_DOMAIN__' | sort -u | tr '\n' ' ' || true)
+  left=$(grep -o '__[A-Z_]*__' "$conf" | sort -u | tr '\n' ' ' || true)
   if [[ -n $left ]]; then
     warn "$conf still has placeholders: $left"
   elif [[ $conf == .gitignore ]]; then
     info "$conf: tracks the theme wordpress/wp-content/themes/$THEME/"
   else
-    info "$conf: $PROD_DOMAIN -> 127.0.0.1:$SSL_PORT (phpMyAdmin $PMA_PORT)"
+    info "$conf: $STAGING_DOMAIN -> 127.0.0.1:$SSL_PORT (phpMyAdmin $PMA_PORT)"
   fi
 done
+info "Media offload (missing uploads pulled from https://$PROD_DOMAIN) is ready but commented out"
+info "in both staging configs: uncomment the block on the server to use it."
 
 # ---------------------------------------------------------------------------
 # 4. Docker stack

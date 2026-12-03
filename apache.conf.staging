@@ -3,10 +3,10 @@
 #
 # Template: new-wp-sage.sh replaces these placeholders for each project:
 #   __PROJECT__      project slug (folder on the server: /srv/docker/__PROJECT__)
-#   __DOMAIN__       staging domain (CADDY_PRODUCTION_DOMAIN)
+#   __DOMAIN__       staging domain (STAGING_DOMAIN, e.g. beta.<project>.tm-studio.co.uk)
 #   __APP_PORT__     port the WordPress container listens on (127.0.0.1)
 #   __PMA_PORT__     port the phpMyAdmin container listens on (127.0.0.1)
-#   __LIVE_DOMAIN__  live site, only for the optional media offload (fill in by hand)
+#   __LIVE_DOMAIN__  production (live) domain (CADDY_PRODUCTION_DOMAIN), for the optional media offload
 #
 # Modules: a2enmod proxy proxy_http headers rewrite   (+ ssl for the media offload)
 #
@@ -55,8 +55,19 @@
     </Location>
 
     # ── Media offload (optional): serve local uploads if present, else pull from live ──
-    # Uncomment the whole block and set __LIVE_DOMAIN__. It must stay BEFORE "ProxyPass /".
-    #SSLProxyEngine On                      # required to proxy to an https upstream
+    # Uncomment the whole block (live domain already filled in by the script). It must stay BEFORE "ProxyPass /".
+    # Apache resolves the live host per request (not at startup), so a DNS failure
+    # only breaks the fallback images (502), never the whole server.
+    # Use http:// in the RewriteRule/ProxyPassReverse/<Proxy> below if the live site
+    # doesn't serve media over HTTPS (then SSLProxyEngine isn't needed).
+    #
+    ## Required to proxy to an https upstream
+    #SSLProxyEngine On
+    #
+    ## Short timeouts so a slow or down live site doesn't hold workers for ProxyTimeout (300s)
+    #<Proxy "https://__LIVE_DOMAIN__/">
+    #    ProxySet connectiontimeout=5 timeout=15
+    #</Proxy>
     #
     ## Keep uploads OUT of the catch-all container proxy
     #ProxyPass /wp-content/uploads/ !

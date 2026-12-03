@@ -7,6 +7,29 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ---
+
+## [0.7.2] - 2026-12-03
+
+### Fixed – NGINX external DNS dependency
+
+- Resolved the production hostname at request time (`resolver` + variable in `proxy_pass`) instead of at NGINX startup, so a DNS failure for the live site can no longer block NGINX from starting or reloading and take down the other websites on the server.
+- Added explicit DNS resolvers and connection/read timeouts (5s/15s) to the remote media fallback.
+- Kept the existing behaviour of loading media files from the production website when they're not available locally.
+- Staging configs: `__DOMAIN__` (`server_name` / `ServerName`, certbot) now uses the staging domain instead of the production domain.
+
+### Added
+
+- `nginx.conf.staging`: optional media offload block (commented out), matching the Apache one: serves `/wp-content/uploads/` from disk and falls back to the live site. HTTPS by default, with SNI (`proxy_ssl_server_name on`).
+- `apache.conf.staging`: 5s/15s timeouts for the media fallback (`<Proxy>` + `ProxySet`), so a slow live site doesn't hold workers for `ProxyTimeout` (300s).
+- `new-wp-sage.sh`: new **Staging domain** question (`STAGING_DOMAIN`, default `beta.<slug>.tm-studio.co.uk`, set by `DEFAULT_STAGING_SUFFIX`). It must differ from the production domain.
+
+### Changed
+
+- `new-wp-sage.sh`: `__LIVE_DOMAIN__` is now filled in from `PROD_DOMAIN`, so enabling the media offload only means uncommenting the block.
+- `PROD_DOMAIN` is now clearly the production (live) domain: question text and docs examples now use `productiondomain.com`.
+- `apache.conf.staging`: moved the `SSLProxyEngine` comment onto its own line.
+- Docs: new "Media offload (optional)" section, plus `<staging-domain>` in the certbot, curl and server `.env` steps.
+
 ## [0.7.1] - 2026-11-16
 
 ### Added

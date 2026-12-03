@@ -44,7 +44,7 @@ You also need:
 
 ```bash
 # Once: put the script in ~/Dockers and make it executable
-mv new-wp-sage.sh ~/Dockers/
+cp ~/Dockers/default/new-wp-sage.sh ~/Dockers/
 chmod +x ~/Dockers/new-wp-sage.sh
 
 # For each new project
@@ -59,16 +59,16 @@ Answer the questions. To accept a default shown in `[brackets]`, press **Enter**
 Any question can be answered in advance with an environment variable. The script then skips that question:
 
 ```bash
-PROJECT=skelly-couch SITE_TITLE="Skelly & Couch" PROD_DOMAIN=beta.skelly-couch.tm-studio.co.uk ./new-wp-sage.sh
+PROJECT=skelly-couch SITE_TITLE="Skelly & Couch"  PROD_DOMAIN=productiondomain.com  ./new-wp-sage.sh
 ```
 
 For a project without Sage (e.g. headless WordPress), pre-answer `DO_SAGE=n`. Add `DO_ACF=n` too if you don't need ACF PRO:
 
 ```bash
-DO_SAGE=n ./new-wp-sage.sh
+DO_SAGE=n DO_ACF=n ./new-wp-sage
 ```
 
-Variable names: `DOCKERS_DIR`, `TEMPLATE_DIR`, `PROJECT`, `SITE_TITLE`, `THEME`, `SSL_PORT`, `PMA_PORT`, `NODE_PORT`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `MYSQL_LOWMEM` (y/n), `PROD_DOMAIN`, `DO_WP_INSTALL` (y/n), `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL`, `DO_SAGE` (y/n), `SAGE_VERSION`, `DO_ACF` (y/n), `ACF_PRO_LICENSE`, `ACF_LICENSE_URL`, `DO_GIT` (y/n), `GITHUB_ORG`, `GITHUB_REPO`, `START_NODE` (y/n).
+Variable names: `DOCKERS_DIR`, `TEMPLATE_DIR`, `PROJECT`, `SITE_TITLE`, `THEME`, `SSL_PORT`, `PMA_PORT`, `NODE_PORT`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `MYSQL_LOWMEM` (y/n), `PROD_DOMAIN`, `STAGING_DOMAIN`, `DO_WP_INSTALL` (y/n), `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL`, `DO_SAGE` (y/n), `SAGE_VERSION`, `DO_ACF` (y/n), `ACF_PRO_LICENSE`, `ACF_LICENSE_URL`, `DO_GIT` (y/n), `GITHUB_ORG`, `GITHUB_REPO`, `START_NODE` (y/n).
 
 ---
 
@@ -87,7 +87,8 @@ Variable names: `DOCKERS_DIR`, `TEMPLATE_DIR`, `PROJECT`, `SITE_TITLE`, `THEME`,
 | MySQL password | generated if blank | `MYSQL_PASSWORD` |
 | MySQL root password | generated if blank | `MYSQL_ROOT_PASSWORD` |
 | Use low-memory MySQL settings? | yes | Writes `mysql.cnf` from `mysql-lowmem.cnf` (yes) or an empty `[mysqld]` = MySQL defaults (no). See [MySQL settings](#mysql-settings-mysqlcnf) |
-| Production domain | — (required) | `CADDY_PRODUCTION_DOMAIN`, e.g. `beta.skelly-couch.tm-studio.co.uk` or `freedmanhilmi.com` |
+| Production (live) domain | — (required) | `CADDY_PRODUCTION_DOMAIN`, e.g. `productiondomain.com`. Also the live site the staging configs pull missing uploads from (`__LIVE_DOMAIN__`) |
+| Staging domain | `beta.<slug>.tm-studio.co.uk` | `server_name` / `ServerName` in the staging configs (`__DOMAIN__`). Must differ from the production domain. The suffix is `DEFAULT_STAGING_SUFFIX` |
 | Install WordPress automatically? | yes | Runs the WordPress install with WP-CLI instead of the browser |
 | WP admin user | `pablo.rica` | WordPress admin account |
 | WP admin password | generated if blank | WordPress admin account |
@@ -276,10 +277,10 @@ Both are **templates with placeholders**. The script fills them in for each proj
 | Placeholder | Replaced with | Example |
 |---|---|---|
 | `__PROJECT__` | Project slug: the folder on the server (`/srv/docker/<slug>`), the `.htpasswd-pma` path and the log names | `skelly-couch` |
-| `__DOMAIN__` | Production domain (`CADDY_PRODUCTION_DOMAIN`) | `beta.skelly-couch.tm-studio.co.uk` |
+| `__DOMAIN__` | Staging domain (`STAGING_DOMAIN`) | `beta.<project>.tm-studio.co.uk` |
 | `__APP_PORT__` | WordPress SSL port (`WORDPRESS_SSL_PORT`) | `8465` |
 | `__PMA_PORT__` | phpMyAdmin port (`PHPMYADMIN_PORT`) | `8565` |
-| `__LIVE_DOMAIN__` | **Not replaced.** Only used by the optional media offload in the Apache file. Fill it in by hand if you enable it. | `skelly-couch.com` |
+| `__LIVE_DOMAIN__` | Production (live) domain (`PROD_DOMAIN` / `CADDY_PRODUCTION_DOMAIN`). Only used by the optional media offload, which stays commented out | `productiondomain.com` |
 
 > The ports come from `docker-compose.remote.yml`. On the server it publishes WordPress on `127.0.0.1:${WORDPRESS_SSL_PORT}` and phpMyAdmin on `127.0.0.1:${PHPMYADMIN_PORT}`, so the proxy uses the same two ports. If you change them in the server's `.env`, change them in the Nginx/Apache config too.
 
@@ -290,6 +291,15 @@ Both files return **`404`** for:
 
 Apache does it with `RewriteRule … [R=404]`, which runs before `ProxyPass`; a `Require all denied` on `/logs/` stays as a fallback (`403`) in case `mod_rewrite` is off.
 
+### Media offload (optional)
+
+Both files have a commented-out block that serves `/wp-content/uploads/` from the server's disk when the file exists, and fetches it from the live site when it doesn't. That way staging doesn't need a full copy of the uploads. The script already fills in the live domain (the production domain), so to use it, just uncomment the block.
+
+- **Nginx:** the live host is set in a variable and resolved at request time with `resolver`. **Don't** write the hostname straight into `proxy_pass` (`proxy_pass https://example.com;`): Nginx then resolves it when it starts or reloads, and if that DNS lookup fails, Nginx refuses to start, which takes down **every** site on the server.
+- **Apache:** resolves the live host per request, so a DNS failure only breaks the fallback images (`502`). It needs `a2enmod ssl` for an `https://` live site.
+- Both use short timeouts (5 s connect, 15 s read), so a slow live site doesn't hold workers.
+- The default is `https://`. If the live site doesn't serve media over HTTPS, switch the upstream to `http://` (in Apache, also in `ProxyPassReverse` and `<Proxy>`; `SSLProxyEngine` is then not needed).
+
 ### Installing it on the server
 
 **Nginx:**
@@ -298,7 +308,7 @@ Apache does it with `RewriteRule … [R=404]`, which runs before `ProxyPass`; a 
 sudo cp nginx.conf.staging /etc/nginx/sites-available/<project>.conf
 sudo ln -s /etc/nginx/sites-available/<project>.conf /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d <prod-domain>
+sudo certbot --nginx -d <staging-domain>
 ```
 
 **Apache:**
@@ -308,7 +318,7 @@ sudo a2enmod proxy proxy_http headers rewrite
 sudo cp apache.conf.staging /etc/apache2/sites-available/<project>.conf
 sudo a2ensite <project>
 sudo apachectl configtest && sudo systemctl reload apache2
-sudo certbot --apache -d <prod-domain>
+sudo certbot --apache -d <staging-domain>
 ```
 
 > **Apache + certbot:** certbot copies the `VirtualHost` into `/etc/apache2/sites-available/<project>-le-ssl.conf` (port 443), which is the one that actually serves the site. If you change the config **after** running certbot (e.g. to enable the media offload), make the same change in the `-le-ssl.conf` file too.
@@ -322,8 +332,8 @@ sudo htpasswd -c /srv/docker/<project>/.htpasswd-pma <user>
 Check that the logs and hidden files are blocked:
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' https://<prod-domain>/logs/debug.log   # 404
-curl -s -o /dev/null -w '%{http_code}\n' https://<prod-domain>/.git/HEAD        # 404
+curl -s -o /dev/null -w '%{http_code}\n' https://<staging-domain>/logs/debug.log   # 404
+curl -s -o /dev/null -w '%{http_code}\n' https://<staging-domain>/.git/HEAD        # 404
 ```
 
 ### The server's `.env`
@@ -335,7 +345,7 @@ Start from a copy of the local `.env`, then change these values:
 | `COMPOSE_PROFILES` | **empty** (`COMPOSE_PROFILES=`) | With `dev`, Caddy and Node start too. Caddy publishes `WORDPRESS_SSL_PORT` on all interfaces, which **conflicts** with the WordPress port and stops the stack from starting. Nginx or Apache does the proxying on the server. |
 | `WORDPRESS_DEBUG` | `false` | Otherwise `debug.log` keeps growing (and `WP_DEBUG` is on by default). |
 | `APP_ENV` | anything except `local` (e.g. `staging`) | With `local`, `wp-config.php` adds the port to the site URL. |
-| `WORDPRESS_HOME` | `https://<prod-domain>` | The public URL, without a port. |
+| `WORDPRESS_HOME` | `https://<staging-domain>` | The public URL, without a port. |
 | `WORDPRESS_AUTH_KEY` … `WORDPRESS_NONCE_SALT` | **new values** | Each environment should have its own salts. See [WordPress salts](#wordpress-salts). |
 | `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD` | new passwords (recommended) | Don't reuse the local ones. |
 | `ACF_PRO_LICENSE` | your key (if you use ACF PRO) | Activates the licence on the server too. |
@@ -381,6 +391,7 @@ DEFAULT_THEME="codigo"
 DEFAULT_WP_USER="pablo.rica"
 DEFAULT_WP_EMAIL="pablo@codigo.co.uk"
 DEFAULT_GITHUB_ORG="pablorica"
+DEFAULT_STAGING_SUFFIX="tm-studio.co.uk"   # suggested staging domain: beta.<slug>.<suffix>
 SAGE_PACKAGE="roots/sage"
 
 # Ports in env.wordpress that get replaced per project
@@ -413,7 +424,8 @@ These are the same steps the script runs, in case you need to run any of them by
 | `<project>` | `skelly-couch` |
 | `<theme>` | `codigo` |
 | `<ssl-port>` / `<pma-port>` / `<node-port>` | `8465` / `8565` / `5265` |
-| `<prod-domain>` | `beta.skelly-couch.tm-studio.co.uk` |
+| `<prod-domain>` | `productiondomain.com` |
+| `<staging-domain>` | `beta.<project>.tm-studio.co.uk` |
 | `<github-user>` | `pablorica` |
 
 ### 1. Docker
@@ -489,7 +501,7 @@ Leave the `${...}` values (`MYSQL_DATABASE`, `WORDPRESS_HOME`, `CADDY_HOSTNAME`,
 
 ```bash
 for f in .gitignore nginx.conf.staging apache.conf.staging; do
-  perl -pi -e 's/__THEME__/<theme>/g; s/__PROJECT__/<project>/g; s/__DOMAIN__/<prod-domain>/g; s/__APP_PORT__/<ssl-port>/g; s/__PMA_PORT__/<pma-port>/g' "$f"
+  perl -pi -e 's/__THEME__/<theme>/g; s/__PROJECT__/<project>/g; s/__LIVE_DOMAIN__/<prod-domain>/g; s/__DOMAIN__/<staging-domain>/g; s/__APP_PORT__/<ssl-port>/g; s/__PMA_PORT__/<pma-port>/g' "$f"
 done
 ```
 
@@ -625,6 +637,13 @@ With WP-CLI:
 docker compose run --rm wpcli theme activate <theme>
 ```
 
+#### Run npm to deploy frontend changes
+
+```bash
+cd ~/Dockers/<project>
+docker compose --profile dev run --rm node sh -lc "npm run build"
+```
+
 ### 3. ACF PRO (optional)
 
 #### Option A: Composer, as the script does
@@ -731,6 +750,7 @@ docker compose --profile dev ps              # status
 docker compose logs -f wordpress             # follow logs (wordpress, mysql, caddy, phpmyadmin)
 docker compose --profile tools run --rm composer update -W   # Composer (any composer command)
 docker compose run --rm wpcli plugin list    # WP-CLI (any wp command)
+docker compose --profile dev run --rm node sh -lc "npm run <command>" # Run node commands
 ```
 
 ---
