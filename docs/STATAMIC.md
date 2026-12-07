@@ -414,137 +414,19 @@ map $sent_http_content_type $expires {
 
 ## Install Statamic in Docker
 
+New projects and existing repositories are set up with `new-statamic.sh`. The full runbook (what it asks, what it does, every manual step, the staging server, troubleshooting) is in [AUTOMATED-STATAMIC-DOCKER-SETUP.md](AUTOMATED-STATAMIC-DOCKER-SETUP.md).
+
+Day-to-day commands, from the project folder (the one with `docker-compose.yml`):
 
 ```bash
-docker compose up -d --build
+docker compose up -d                                              # start the stack
+docker compose exec node npx vite --config vite.config.docker.mjs # Vite dev server (HMR)
+docker compose exec node npm run build                            # production build (public/_build)
+docker compose exec -u www-data statamic composer update          # Composer
+docker compose exec -u www-data statamic php please stache:clear  # any please/artisan command
 ```
 
-### Install Statamic
-
-```bash
-docker compose exec app composer create-project statamic/statamic statamic
-```
-
-#### Create /statamic/.env
-
-```bash
-cd statamic
-cp env.example .env
-```
-
-#### Check Node and npm are installed and working
-
-```bash
-# Check Node is there
-docker compose exec node node -v
-docker compose exec node npm -v
-
-# Install/update packages (run in the container that has Node)
-docker compose exec node npm install
-docker compose exec node npm update
-
-# Dev server (Vite)
-docker compose exec node npm run dev -- --host
-
-# Production build
-docker compose exec node npm run build
-```
-
-If you have issues running those commands, Run a one-off install in the node image (no need for the service to be running):
-
-```bash
-# from the repo root where your compose file is
-docker compose run --rm -w /var/www/html node npm install
-```
-
-
-#### Update vite.config.js
-
-```javascript
-import laravel from 'laravel-vite-plugin'
-import { defineConfig, loadEnv } from 'vite'
-import { networkInterfaces } from 'os'
-import VitePluginBrowserSync from 'vite-plugin-browser-sync'
-
-/** @type {import('vite').UserConfig} */
-export default defineConfig(({ command, mode }) => {
-  const env = loadEnv(mode, process.cwd(), '')
-  const ip = Object.values(networkInterfaces()).flat().find((i) => i.family == 'IPv4' && !i.internal)?.address
-  const isSecuredSite = env.APP_URL.startsWith('https://')
-  const url = env.APP_URL
-  const urlObj = new URL(url)
-  const hostname = urlObj.hostname
-  const useBrowserSync = env.VITE_BROWSERSYNC && ip
-
-  console.log('The URL is ', url);
-  console.log('The host is ', hostname);
-  console.log('isSecuredSite? ', isSecuredSite);
-
-  if (useBrowserSync && isSecuredSite) {
-    console.log('\x1b[31m%s\x1b[0m', 'Sorry, we didn\'t manage to get BrowserSync working with secured sites.');
-    console.log('\x1b[31m%s\x1b[0m', 'If you can provide a solution, please enlighten us (https://github.com/studio1902/statamic-peak/pulls).');
-    process.exit(1)
-  }
-
-  return {
-    plugins: [
-      laravel({
-        refresh: true,
-        detectTls: isSecuredSite ? hostname : false,
-        input: [
-          'resources/css/site.css',
-          'resources/js/site.js',
-        ]
-      }),
-      (() => {
-        return useBrowserSync ? VitePluginBrowserSync({
-          bs: {
-            proxy: url,
-            notify: false,
-            open: 'external',
-          },
-        }) : null;
-      })()
-    ],
-    server: {
-      host: '0.0.0.0',
-      port: env.NODE_PORT,
-      strictPort: true,
-      hmr: {
-        host: hostname,
-      },
-      open: false,
-    }
-  }
-});
-
-```
-
-
-
-#### Compile files
-
-```bash
-docker compose exec app composer update
-docker compose exec node npm update
-
-## Delete public/hot and flush caches
-rm -f public/hot
-docker compose exec -u www-data app php please stache:clear
-docker compose exec -u www-data app php please static:clear
-docker compose exec -u www-data app php artisan cache:clear
-
-docker compose exec node npm run dev
-```
-
-
-Open: **https://constructure.localhost:8454** 
-
-To install Statamic if not already done:
-```bash
-docker compose exec app php artisan statamic:install
-```
-
+> Older notes used the service name `app` and a `vite.config.js` with `detectTls`. The current stack uses `statamic`, and the Docker dev-server settings live in `vite.config.docker.mjs`, so the project's `vite.config.js` doesn't need changing (keep `detectTls` off).
 
 ---
 

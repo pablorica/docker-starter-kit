@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ---
 
+## [0.8.0] - 2026-12-07
+
+### Added
+
+ - Statamic installation script
+
 ## [0.7.2] - 2026-12-03
 
 ### Fixed – NGINX external DNS dependency

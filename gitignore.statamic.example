@@ -1,0 +1,17 @@
+# Project root .gitignore (Docker stack + Statamic app in statamic/)
+# The app's own ignores live in statamic/.gitignore.
+
+# Secrets and local certificates: never commit
+/.env
+/certs/
+
+# Statamic app
+/statamic/.env
+/statamic/vendor/
+/statamic/node_modules/
+/statamic/public/hot
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

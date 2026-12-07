@@ -1,0 +1,617 @@
+# Automated Statamic + Docker setup
+
+How to create a local Statamic project on Docker automatically with `new-statamic.sh`, plus every step for doing it by hand.
+
+`new-statamic.sh` sets up a local Statamic site that runs on Docker, in one of two modes:
+
+- **new**: a fresh Statamic site, optionally with the [Peak](https://statamic.com/starter-kits/studio1902/peak) starter kit.
+- **repo**: an existing project cloned from git. Our Docker files are used, and the repository's own versions are left in place for you to compare.
+
+It follows the same steps as the manual installation, using `~/Dockers/default` as the template project. Before it does anything, it asks you for every value that changes from one project to the next.
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [What the script asks](#what-the-script-asks)
+- [New site or existing repository](#new-site-or-existing-repository)
+- [What the script does](#what-the-script-does)
+- [How the stack fits together](#how-the-stack-fits-together)
+- [Vite dev server (HMR)](#vite-dev-server-hmr)
+- [Staging server (Nginx or Apache)](#staging-server-nginx-or-apache)
+- [Personal defaults](#personal-defaults)
+- [Manual installation (step by step)](#manual-installation-step-by-step)
+- [Useful commands](#useful-commands)
+- [Troubleshooting](#troubleshooting)
+- [Security notes](#security-notes)
+
+---
+
+## Requirements
+
+On your machine:
+
+| Tool | Notes |
+|---|---|
+| Docker + Docker Compose v2 | `docker compose version` must work and Docker must be running |
+| mkcert | Run `mkcert -install` **once** per machine so browsers trust the local certificates |
+| git | Clones existing projects and pushes new ones |
+| perl, curl | Used to edit `.env` safely and to check the site at the end (preinstalled on macOS) |
+
+PHP, Composer and Node **don't** need to be installed locally. They run inside the `statamic` and `node` containers.
+
+You also need the template project at `~/Dockers/default` with these files:
+
+| File | Becomes (in the project) |
+|---|---|
+| `env.statamic.example` | `env.statamic.example` and `.env` |
+| `docker-compose.statamic.example.yml` | `docker-compose.yml` |
+| `docker-compose.statamic.remote.yml` | `docker-compose.remote.yml` |
+| `Caddyfile.statamic.example` | `Caddyfile` |
+| `gitignore.statamic.example` | `.gitignore` |
+| `nginx.statamic.staging` | `nginx.conf.staging` |
+| `apache.statamic.staging` | `apache.conf.staging` |
+| `docker_statamic/` | `docker/` (PHP and Node Dockerfiles) |
+| `statamic/vite.config.docker.mjs` | `statamic/vite.config.docker.mjs` |
+| `statamic/env.example` | `statamic/.env`, only for a repository without its own `.env.example` |
+| `docs/STATAMIC.md`, `docs/statamic-replace-email-in-content.md`, `AUTOMATED-STATAMIC-DOCKER-SETUP.md` | `docs/` (optional: a warning if missing) |
+
+For new projects pushed to GitHub, you need an **empty** GitHub repository and GitHub access through SSH keys or the `gh` CLI.
+
+---
+
+## Quick start
+
+```bash
+# Once: put the script in ~/Dockers and make it executable
+cp ~/Dockers/default/new-statamic.sh ~/Dockers/
+chmod +x ~/Dockers/new-statamic.sh
+
+# For each project
+cd ~/Dockers
+./new-statamic.sh
+```
+
+Answer the questions. To accept a default shown in `[brackets]`, press **Enter**. Before it changes anything, the script shows a summary and asks you to confirm.
+
+### Pre-answering questions
+
+Any question can be answered in advance with an environment variable. The script then skips that question:
+
+```bash
+# New Peak site
+PROJECT=tm-studio SITE_TITLE="TM Studio" INSTALL_MODE=new ./new-statamic.sh
+
+# Existing project
+PROJECT=archio INSTALL_MODE=repo STATAMIC_REPO=git@github.com:pablorica/archio.git ./new-statamic.sh
+```
+
+Variable names: `DOCKERS_DIR`, `TEMPLATE_DIR`, `PROJECT`, `INSTALL_MODE` (new/repo), `STATAMIC_REPO`, `REPO_BRANCH`, `SITE_TITLE`, `SSL_PORT`, `NODE_PORT`, `STAGING_DOMAIN`, `SERVER_DIR`, `DO_PEAK` (y/n), `PEAK_INTERACTIVE` (y/n), `CREATE_USER` (y/n), `CP_NAME`, `CP_EMAIL`, `CP_PASSWORD`, `DO_GIT` (y/n), `GITHUB_ORG`, `GITHUB_REPO`, `OPEN_BROWSER` (y/n), `START_VITE` (y/n).
+
+---
+
+## What the script asks
+
+| Question | Default | Used for |
+|---|---|---|
+| Project slug | — | Folder name, local domain (`<slug>.localhost`), `COMPOSE_PROJECT_NAME` and the container names (`statamic_<slug>`, `node_<slug>`, `caddy_<slug>`) |
+| Dockers folder | `~/Dockers` | Parent folder for all projects |
+| Template project folder | `~/Dockers/default` | Source of the files that get copied |
+| New site or existing repository? | `new` | See [New site or existing repository](#new-site-or-existing-repository) |
+| Repository URL | — (required in repo mode) | The project to clone |
+| Branch | blank = the repository's default | Branch to clone |
+| Site name | the slug | `APP_NAME` |
+| HTTPS port | the highest WordPress/Statamic SSL port in your other projects + 1 | `STATAMIC_SSL_PORT` (replaces `8462`). On the server, the same port is PHP-FPM's |
+| Node/Vite port | HTTPS port − 3200 | `NODE_PORT` (replaces `5175`) |
+| Staging domain | `beta.<slug>.tm-studio.co.uk` | `server_name` / `ServerName` in the staging configs |
+| Project folder on the staging server | `/data/webs/<slug>` | `root` / `DocumentRoot` in the staging configs |
+| Install the Peak starter kit? | yes | New sites only. No = plain Statamic |
+| Answer Peak's own setup questions yourself? | yes | No = Peak runs with its defaults (`--no-interaction`) |
+| Create a Control Panel super user? | yes | In repo mode, skipped if the repository already has users in `users/` |
+| CP user name / email / password | `Pablo Rica` / your default (or asked) / generated if blank | The CP login |
+| Push to a new GitHub repository? | yes | New sites only |
+| GitHub user/organisation, repository URL | `pablorica`, `git@github.com:<org>/<slug>.git` | `origin` remote |
+| Open the site and the CP in the browser? | yes | Opens both at the end (macOS `open`) |
+| Start the Vite dev server at the end? | yes | Runs Vite in the foreground (stop it with `Ctrl+C`) |
+
+The script warns you when a port is busy on your machine or already set in another project's `.env`. Passwords and the site name can't contain a single quote (`'`).
+
+---
+
+## New site or existing repository
+
+### New site
+
+1. Statamic is installed with Composer (`statamic/statamic`, latest stable) into `statamic/`.
+2. With Peak, the starter kit is installed on top (`php please starter-kit:install studio1902/statamic-peak --clear-site`). Peak then asks its own questions. Suggested answers:
+
+   | Peak asks | Answer |
+   |---|---|
+   | Install the paid Peak Commands addon? | Your choice (it needs a licence, also in development) |
+   | Overwrite `.env` with the Peak presets? | **Yes** |
+   | Install npm dependencies? | **No**: the PHP container has no Node. The script runs `npm install` in the `node` container afterwards |
+   | GitHub workflow for update PRs? | **No**: it would land in `statamic/.github`, and GitHub only reads `.github` at the repository root, which here is the project folder |
+   | Exclude `public/_build` from git? | Yes if the server builds the assets, No if you commit the build |
+   | The rest (locale, timezone, mailer, Imagick…) | Your choice |
+
+3. The project folder (Docker files + `statamic/`) becomes one git repository and is pushed to GitHub, if you said yes.
+
+### Existing repository
+
+The script clones the repository and looks for the Statamic app (a `composer.json` that requires `statamic/cms`):
+
+| Repository layout | What happens |
+|---|---|
+| **Whole project**: the repo has `statamic/composer.json` (Docker files + `statamic/`, like the projects this script creates) | The repository root **is** the project folder. Our template files are copied first, then every repository file that isn't there yet is restored. Where the repository has its own `docker-compose.yml`, `Caddyfile`, `docker/`…, **ours stay in place** and git shows them as modified |
+| **App only**: `composer.json` at the repo root | The repository goes into `statamic/` with its own `.git`. Our Docker files sit around it in the project folder, outside the repository |
+
+Then it creates `statamic/.env` from the repository's `.env.example` (or the template's `statamic/env.example`), sets `APP_URL`, runs `composer install`, generates `APP_KEY` if it's empty, clears the caches, installs the npm packages and runs a build.
+
+At the end it lists what to review:
+
+```text
+==> Repository files to review
+    The repository has its own version of these files. OURS are in place (the stack runs with them):
+      M  Caddyfile
+      M  docker-compose.yml
+    Compare:              git diff -- <file>
+    Keep the repo's one:  git checkout -- <file>
+```
+
+`git diff -- docker-compose.yml` shows exactly what our version changes compared to the repository's. Keep whichever is better for each file and commit the result. For an app-only repository, the script lists any Docker or server files inside `statamic/` for you to compare by hand.
+
+> The repository's content and users come with it, so log in with an existing CP account. If `users/` is ignored in that repository, the script creates the super user you asked for.
+
+---
+
+## What the script does
+
+1. **Pre-flight checks.** docker, docker compose, mkcert, git, perl and curl are installed and Docker is running. Every template file exists and the project folder doesn't exist yet or is empty.
+2. **Project folder and SSL certificate.** Creates `~/Dockers/<slug>/certs` and runs `mkcert` for `<slug>.localhost`. (No `pma.` name: a Statamic project has no database or phpMyAdmin.)
+3. **Copies the template files** from `~/Dockers/default`, renaming them (e.g. `Caddyfile.statamic.example` becomes `Caddyfile`).
+4. **Creates `.env`** (the Docker stack's settings) from `env.statamic.example`:
+   - replaces `default` with the slug (`COMPOSE_PROJECT_NAME`, container names, `STATAMIC_HOST`, the CP logo path)
+   - replaces ports `8462` and `5175` with the new ones
+   - sets `APP_NAME` (in single quotes, so `&` and `$` are safe)
+   - leaves `STATAMIC_URL` as it is: `https://${STATAMIC_HOST}:${STATAMIC_SSL_PORT}`, which Docker Compose fills in
+5. **Fills in the staging configs** (`nginx.conf.staging`, `apache.conf.staging`): staging domain, server folder and PHP-FPM port.
+6. **Repo mode: clones the repository** as described [above](#existing-repository).
+7. **Starts Docker.** Pulls `caddy:2`, builds the `statamic` (PHP 8.4-FPM) and `node` images with `--pull` so their base images are refreshed, and starts everything. Then it gives the `vendor` and Composer-cache volumes to `www-data`, the PHP-FPM user.
+8. **Installs Statamic** (new) or the repository's dependencies (repo), as described above. All PHP commands run as `www-data`, so cache and content files stay writable by the site.
+9. **Front end.** Copies `vite.config.docker.mjs` into `statamic/` (see [Vite dev server](#vite-dev-server-hmr)), then runs `npm install` and `npm run build` in the `node` container, so the site works even without the dev server.
+10. **Control Panel user.** `php please make:user <email> --super`.
+11. **GitHub** (new sites only): `git init`, adopts the remote history if the repository already has commits (e.g. a LICENSE), stops and asks if `.env`, `statamic/.env` or `certs/local-key.pem` isn't ignored, then commits and pushes.
+12. **Checks the site.** Requests `https://<slug>.localhost:<port>/` and `/cp` and reports the status codes (`200`, or `302` for the CP login redirect, are fine). It uses mkcert's root certificate, so a certificate problem shows up here too.
+13. **Summary.** Prints the URLs and the CP login, opens both pages and starts the Vite dev server in the foreground.
+
+If a command fails, the script stops and shows the line that failed.
+
+---
+
+## How the stack fits together
+
+| Service | Image | Job |
+|---|---|---|
+| `statamic` | built from `docker/php` (PHP 8.4-FPM, Imagick, Composer) | Runs Statamic. Speaks FastCGI on port 9000, not HTTP |
+| `caddy` | `caddy:2` | **Local only** (`local-only` profile). HTTPS on `https://<slug>.localhost:<port>`, serves `public/` and hands `.php` to `statamic`. Also proxies the Vite dev server |
+| `node` | built from `docker/node` | Runs npm and Vite. Kept alive with `tail -f /dev/null`, so you use `docker compose exec node …` |
+
+Two `.env` files:
+
+| File | What it holds |
+|---|---|
+| `.env` (project root) | The Docker stack: ports, container names, `APP_NAME`, `APP_ENV`, `STATAMIC_DEBUG`, `STATAMIC_URL`, OPcache. Read by `docker-compose.yml` |
+| `statamic/.env` | The app: `APP_KEY`, mail, Statamic settings, licence key |
+
+`docker-compose.yml` passes `APP_NAME`, `APP_ENV`, `APP_DEBUG` (from `STATAMIC_DEBUG`) and `APP_URL` (from `STATAMIC_URL`) into the containers, and real environment variables win over `statamic/.env`. So **change those four in the root `.env`**, then run `docker compose up -d statamic`. Editing them in `statamic/.env` has no effect inside Docker.
+
+`vendor/` and `node_modules/` live in Docker volumes (`<slug>_vendor`, `<slug>_node_modules`), not on your Mac. That's faster and keeps them out of the project folder. To see what's in them, use `docker compose exec statamic ls vendor`.
+
+---
+
+## Vite dev server (HMR)
+
+```bash
+cd ~/Dockers/<project>
+docker compose exec node npx vite --config vite.config.docker.mjs
+```
+
+`statamic/vite.config.docker.mjs` loads the project's own `vite.config.js` and only adds the `server` settings Docker needs, so the project config (inputs, Tailwind, Peak's `_build` folder…) stays untouched. It works the same for Peak, a plain Statamic site or an existing repository.
+
+How the requests travel:
+
+1. Vite writes `APP_URL` (`https://<slug>.localhost:<port>`) to `public/hot`.
+2. Statamic sees `public/hot` and points the page's CSS/JS at that URL: `/@vite/client`, `/resources/css/site.css`…
+3. The browser asks Caddy for them over the site's own HTTPS origin, so there's no mixed content and no second certificate. Caddy passes them to `node:<NODE_PORT>`, and the HMR websocket too (`wss://<slug>.localhost:<port>/_vite/ws`).
+
+When you stop Vite with `Ctrl+C`, it deletes `public/hot` and the site uses the build in `public/_build` again. If Vite was killed instead (e.g. `docker compose down`), delete the file by hand: `rm statamic/public/hot`.
+
+To build the assets: `docker compose exec node npm run build`.
+
+> If an existing project's `vite.config.js` sets `detectTls`, set it to `false`. It looks for Valet/Herd certificates, which don't exist in Docker, and Vite stops with "Unable to find Valet certificate files".
+
+---
+
+## Staging server (Nginx or Apache)
+
+On the server there's **no Caddy and no Node**: `docker-compose.remote.yml` publishes PHP-FPM on `127.0.0.1:${STATAMIC_SSL_PORT}`, and the server's Nginx or Apache serves `public/` from disk and sends `.php` to the container.
+
+| File | Server |
+|---|---|
+| `nginx.conf.staging` | Nginx |
+| `apache.conf.staging` | Apache (2.4.26+) |
+
+Both are templates. The script fills them in for each project:
+
+| Placeholder | Replaced with | Example |
+|---|---|---|
+| `__PROJECT__` | Project slug (log file names) | `tm-studio` |
+| `__DOMAIN__` | Staging domain | `beta.tm-studio.tm-studio.co.uk` |
+| `__SERVER_DIR__` | Project folder on the server (the one with `docker-compose.yml`) | `/data/webs/tm-studio` |
+| `__FPM_PORT__` | `STATAMIC_SSL_PORT` | `8466` |
+
+Nginx/Apache read static files from the **host** path (`__SERVER_DIR__/statamic/public`), but PHP-FPM only knows the **container** path (`/var/www/html/public`). That's why both configs set `SCRIPT_FILENAME` to the container path.
+
+Both configs:
+
+- return `404` for hidden files and folders (`.git`, `.env`…), except `/.well-known/` so Let's Encrypt keeps working
+- send missing asset URLs to Statamic instead of `404`, because Glide generates resized images (`/img/…`) the first time they're requested
+- allow 50 MB uploads, matching `post_max_size` in `docker/php/conf.d/custom.ini`
+
+The Nginx config has a commented `try_files` line for Statamic's **full** static caching (`STATAMIC_STATIC_CACHING_STRATEGY=full`).
+
+> **WordPress's `apache.conf.staging` doesn't work for Statamic.** It uses `ProxyPass` to an HTTP container, and the Statamic container speaks FastCGI. Use `apache.statamic.staging`.
+
+### Installing it on the server
+
+**Nginx:**
+
+```bash
+sudo cp nginx.conf.staging /etc/nginx/sites-available/<project>.conf
+sudo ln -s /etc/nginx/sites-available/<project>.conf /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d <staging-domain>
+```
+
+**Apache:**
+
+```bash
+sudo a2enmod proxy proxy_fcgi rewrite headers
+sudo cp apache.conf.staging /etc/apache2/sites-available/<project>.conf
+sudo a2ensite <project>
+sudo apachectl configtest && sudo systemctl reload apache2
+sudo certbot --apache -d <staging-domain>
+```
+
+> **Apache + certbot:** certbot copies the `VirtualHost` into `<project>-le-ssl.conf` (port 443), which is the one that actually serves the site. If you change the config **after** running certbot, make the same change there too.
+
+**Nginx, once per server:** add a catch-all `default_server` that drops requests with an unknown `Host` header. Without it, a request with a spoofed `Host` reaches the first site, and Statamic's static cache can store pages with the wrong domain in them:
+
+```nginx
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    ssl_reject_handshake on;
+    server_name _;
+    return 444;
+}
+```
+
+Check that hidden files are blocked:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://<staging-domain>/.env        # 404
+curl -s -o /dev/null -w '%{http_code}\n' https://<staging-domain>/.git/HEAD   # 404
+```
+
+### The server's `.env`
+
+Start from a copy of the local `.env`, then change these values:
+
+| Variable | On the server | Why |
+|---|---|---|
+| `COMPOSE_PROFILES` | commented out | Otherwise Caddy starts and tries to publish the same port as PHP-FPM |
+| `COMPOSE_FILE` | `docker-compose.yml:docker-compose.remote.yml` (uncomment it) | Publishes PHP-FPM on `127.0.0.1` and keeps `node` out of the normal run |
+| `STATAMIC_URL` | `https://<staging-domain>` (replace the whole line) | The public URL, without a port |
+| `APP_ENV` | `production` (or `staging`) | |
+| `STATAMIC_DEBUG` | `false` | No error details to visitors |
+| `OPCACHE_VALIDATE_TIMESTAMPS` | `0` | Faster. After each deploy, run `docker compose restart statamic` |
+
+And in `statamic/.env` on the server: a new `APP_KEY` (`php artisan key:generate`), the Statamic licence key, real mail settings, and `STATAMIC_STATIC_CACHING_STRATEGY` if you use static caching.
+
+### Deploying
+
+```bash
+cd <server-dir>
+git pull
+docker compose up -d --build                                                  # uses both compose files (COMPOSE_FILE)
+docker compose exec -u www-data statamic composer install --no-dev --optimize-autoloader
+docker compose --profile build-only run --rm node sh -c "npm install && npm run build"   # if public/_build isn't committed
+docker compose exec -u www-data statamic php please stache:clear
+docker compose exec -u www-data statamic php please static:clear
+docker compose exec -u www-data statamic php artisan optimize
+docker compose restart statamic                                               # with OPCACHE_VALIDATE_TIMESTAMPS=0
+docker compose ps                                                             # statamic only: no caddy, no node
+```
+
+---
+
+## Personal defaults
+
+The top of the script has a block of personal defaults. These are the values offered when you press Enter:
+
+```bash
+DEFAULT_DOCKERS_DIR="$HOME/Dockers"
+DEFAULT_CP_NAME="Pablo Rica"
+DEFAULT_CP_EMAIL=""                       # your CP login email (blank = asked every time)
+DEFAULT_GITHUB_ORG="pablorica"
+DEFAULT_STAGING_SUFFIX="tm-studio.co.uk"  # suggested staging domain: beta.<slug>.<suffix>
+DEFAULT_SERVER_BASE="/data/webs"          # suggested server folder: <base>/<slug>
+STATAMIC_PACKAGE="statamic/statamic"
+PEAK_PACKAGE="studio1902/statamic-peak"
+
+# Ports in env.statamic.example that get replaced per project
+TPL_SSL_PORT=8462
+TPL_NODE_PORT=5175
+```
+
+If you add or rename files in `~/Dockers/default`, update `TEMPLATE_FILES` (required files) or `OPTIONAL_FILES` (copied when present) in the same block. Subfolders such as `docs/` are created automatically.
+
+---
+
+## Manual installation (step by step)
+
+These are the same steps the script runs, in case you need to run any of them by hand. Replace the placeholders:
+
+| Placeholder | Example |
+|---|---|
+| `<project>` | `tm-studio` |
+| `<ssl-port>` / `<node-port>` | `8466` / `5266` |
+| `<staging-domain>` | `beta.tm-studio.tm-studio.co.uk` |
+| `<server-dir>` | `/data/webs/tm-studio` |
+| `<github-user>` | `pablorica` |
+
+### 1. Docker
+
+#### Create the project folder and the SSL certificate
+
+```bash
+mkdir -p ~/Dockers/<project>/certs
+cd ~/Dockers/<project>
+mkcert -cert-file ./certs/local.pem -key-file ./certs/local-key.pem <project>.localhost
+```
+
+#### Copy the files from the template project
+
+```bash
+cd ~/Dockers/<project>
+cp ../default/env.statamic.example env.statamic.example
+cp ../default/docker-compose.statamic.example.yml docker-compose.yml
+cp ../default/docker-compose.statamic.remote.yml docker-compose.remote.yml
+cp ../default/Caddyfile.statamic.example Caddyfile
+cp ../default/gitignore.statamic.example .gitignore
+cp ../default/nginx.statamic.staging nginx.conf.staging
+cp ../default/apache.statamic.staging apache.conf.staging
+cp -R ../default/docker_statamic docker
+mkdir -p docs
+cp ../default/docs/STATAMIC.md ../default/docs/statamic-replace-email-in-content.md docs/
+cp ../default/AUTOMATED-STATAMIC-DOCKER-SETUP.md docs/
+```
+
+#### Create and edit the `.env` file
+
+```bash
+cp env.statamic.example .env
+```
+
+Replace in `.env`:
+
+| Find | Replace with |
+|---|---|
+| `default` (everywhere) | `<project>` |
+| `8462` | `<ssl-port>` (`STATAMIC_SSL_PORT`) |
+| `5175` | `<node-port>` (`NODE_PORT`) |
+
+and set `APP_NAME='<Site name>'`. Leave `STATAMIC_URL` as it is: Docker Compose fills in `${STATAMIC_HOST}` and `${STATAMIC_SSL_PORT}`. To see the final values: `docker compose config --environment`.
+
+#### Fill in the staging configs
+
+```bash
+for f in nginx.conf.staging apache.conf.staging; do
+  perl -pi -e 's/__PROJECT__/<project>/g; s/__DOMAIN__/<staging-domain>/g; s|__SERVER_DIR__|<server-dir>|g; s/__FPM_PORT__/<ssl-port>/g' "$f"
+done
+```
+
+#### Start the stack
+
+```bash
+mkdir -p statamic                  # new site (an existing app goes here instead, see below)
+docker compose pull --ignore-buildable
+docker compose build --pull
+docker compose up -d
+docker compose ps
+```
+
+Expected output:
+
+```
+NAME                   ...   PORTS
+caddy_<project>        ...   0.0.0.0:<ssl-port>-><ssl-port>/tcp
+node_<project>         ...   127.0.0.1:<node-port>-><node-port>/tcp
+statamic_<project>     ...   9000/tcp
+```
+
+Give the `vendor` and Composer-cache volumes to `www-data` (they start empty and owned by root):
+
+```bash
+docker compose exec -u root statamic sh -c 'mkdir -p vendor && chown -R www-data:www-data vendor /tmp/composer'
+```
+
+### 2a. New Statamic site
+
+`composer create-project` needs an empty folder, and `statamic/` already holds the `vendor` mount point, so create the skeleton in `/tmp` inside the container and copy it across:
+
+```bash
+docker compose exec -u www-data statamic composer create-project --no-install --no-scripts --prefer-dist statamic/statamic /tmp/statamic-skeleton
+docker compose exec -u www-data statamic sh -c 'cp -a /tmp/statamic-skeleton/. /var/www/html/ && rm -rf /tmp/statamic-skeleton'
+
+# The skeleton's own post-install steps
+docker compose exec -u www-data statamic cp .env.example .env
+docker compose exec -u www-data statamic composer install
+docker compose exec -u www-data statamic php artisan key:generate
+docker compose exec -u www-data statamic touch database/database.sqlite
+docker compose exec -u www-data statamic php artisan migrate --force
+```
+
+Set `APP_URL="https://<project>.localhost:<ssl-port>"` in `statamic/.env`.
+
+#### Peak (optional)
+
+```bash
+docker compose exec -u www-data statamic php please starter-kit:install studio1902/statamic-peak --clear-site --without-user
+```
+
+See the [suggested answers](#new-site) to Peak's questions. Answer **No** to installing npm dependencies.
+
+### 2b. Existing repository
+
+**Whole project** (the repo has `statamic/composer.json`): adopt the repository's history without overwriting the files you just copied.
+
+```bash
+cd ~/Dockers/<project>
+git init
+git remote add origin git@github.com:<github-user>/<project>.git
+git fetch origin
+git reset origin/main                              # keeps your local files untouched (use the repo's default branch)
+git ls-files --deleted -z | xargs -0 git checkout --   # restores everything that's missing locally
+git status                                         # M = the repo has its own version: compare with git diff
+```
+
+**App only** (`composer.json` at the repo root):
+
+```bash
+cd ~/Dockers/<project>
+git clone git@github.com:<github-user>/<project>.git statamic
+```
+
+Then, in both cases:
+
+```bash
+cp statamic/.env.example statamic/.env             # set APP_URL="https://<project>.localhost:<ssl-port>"
+docker compose exec -u www-data statamic composer install
+docker compose exec -u www-data statamic php artisan key:generate   # only if APP_KEY is empty
+docker compose exec -u www-data statamic php please stache:clear
+docker compose exec -u www-data statamic php please static:clear
+docker compose exec -u www-data statamic php artisan cache:clear
+```
+
+### 3. Front end
+
+```bash
+cp ../default/statamic/vite.config.docker.mjs statamic/
+docker compose exec node npm install
+docker compose exec node npm run build
+```
+
+If the app's Vite config isn't `vite.config.js` (e.g. `vite.config.mjs`), change the `import projectConfig from './vite.config.js'` line in `vite.config.docker.mjs` to match.
+
+### 4. Control Panel user
+
+```bash
+docker compose exec -u www-data statamic php please make:user <email> --super --name="<Name>" --password='<password>'
+# or interactively:
+docker compose exec -u www-data statamic php please make:user
+```
+
+### 5. Check it works
+
+Open `https://<project>.localhost:<ssl-port>/` and the Control Panel at `https://<project>.localhost:<ssl-port>/cp`. Or from the terminal:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://<project>.localhost:<ssl-port>/     # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://<project>.localhost:<ssl-port>/cp   # 302 (to the login page)
+```
+
+### 6. GitHub (new sites)
+
+Create an empty repository on GitHub first (e.g. `https://github.com/<github-user>/<project>`).
+
+```bash
+cd ~/Dockers/<project>
+git init
+git remote add origin git@github.com:<github-user>/<project>.git
+git check-ignore .env statamic/.env certs/local-key.pem   # all three must be listed
+git add .
+git commit -m "Initial commit: Statamic scaffold"
+git push -u origin main
+```
+
+> Don't put a personal access token in the clone/push URL. It gets saved in your shell history and in notes. Use SSH or `gh auth login` instead.
+
+---
+
+## Useful commands
+
+```bash
+cd ~/Dockers/<project>
+
+docker compose up -d                                                # start the stack
+docker compose down                                                 # stop everything (volumes are kept)
+docker compose ps                                                   # status
+docker compose logs -f statamic caddy                               # follow logs
+docker compose exec node npx vite --config vite.config.docker.mjs   # Vite dev server (foreground)
+docker compose exec node npm run build                              # production build
+docker compose exec node npm install <package>                      # npm (any npm command)
+docker compose exec -u www-data statamic composer update            # Composer (any composer command)
+docker compose exec -u www-data statamic php please <command>       # Statamic CLI
+docker compose exec -u www-data statamic php artisan <command>      # Laravel CLI
+tail -f statamic/storage/logs/laravel.log                           # Laravel log
+```
+
+Clearing caches: see "Clear cache and static files" in `docs/STATAMIC.md`.
+
+---
+
+## Troubleshooting
+
+| Problem | What to check |
+|---|---|
+| "Port X looks busy" / "already set in another project's .env" | Another project uses that port. Stop it with `docker compose down`, or choose different ports. |
+| "… already exists and isn't empty" after a failed run | Remove the half-made project: `cd ~/Dockers/<project> && docker compose down -v`, then delete the folder and run the script again. |
+| Browser shows a certificate warning | Run `mkcert -install` once, then restart the browser. |
+| `502` from Caddy | `statamic` isn't running: `docker compose ps`, `docker compose logs statamic`. |
+| `500` error page | `statamic/storage/logs/laravel.log`. For the full error in the browser, set `STATAMIC_DEBUG=true` in the **root** `.env`, then `docker compose up -d statamic`. |
+| "Vite manifest not found" | No build yet: `docker compose exec node npm run build`. |
+| CSS/JS don't load, requests to `/@vite/client` fail | `public/hot` is left over from a dev server that was killed. Delete it: `rm statamic/public/hot`. |
+| `APP_URL is not set` / "Cannot read properties of undefined (reading 'startsWith')" | The `node` service has no `APP_URL`. Check its `environment:` in `docker-compose.yml` (it comes from `STATAMIC_URL`). |
+| "Unable to find Valet certificate files" | The project's `vite.config.js` uses `detectTls`. Set it to `false` (see [Vite dev server](#vite-dev-server-hmr)). |
+| Vite doesn't notice file changes | Set `VITE_USE_POLLING=true` in the root `.env`, then `docker compose up -d node`. |
+| HMR doesn't connect (`wss://…/_vite/ws` fails) | Vite must run with `--config vite.config.docker.mjs`, and the `Caddyfile` must have the Vite routes. `docker compose logs caddy`. |
+| `APP_NAME`/`APP_URL`/`APP_DEBUG` changes in `statamic/.env` do nothing | Inside Docker they come from the root `.env` (see [How the stack fits together](#how-the-stack-fits-together)). |
+| Changes to PHP files don't show | `OPCACHE_VALIDATE_TIMESTAMPS` is `0` (production setting). Set it to `1` locally, or `docker compose restart statamic`. |
+| "Statamic Pro is required" when creating a user | The site already has users and Pro is off. Set `STATAMIC_PRO_ENABLED=true` in `statamic/.env` (a Pro licence is needed in production). |
+| Peak install failed | Read the output above it. The usual cause is a Composer conflict with the Statamic version. Run `docker compose exec -u www-data statamic php please starter-kit:install studio1902/statamic-peak --clear-site` again by hand. |
+| Clone failed | Check GitHub access: `ssh -T git@github.com` or `gh auth status`. |
+| `Permission denied` writing `storage/`, `content/`, `users/` | See Linux file permissions below. On macOS this shouldn't happen. |
+| Docker: `bind source path does not exist` for the Caddyfile | `Caddyfile` is missing. If it exists as a **folder**, delete the folder and copy the file from the template again. |
+
+### Linux file permissions
+
+On macOS, Docker Desktop maps file ownership for you. On Linux, files in `./statamic` keep their real owner, so PHP-FPM (`www-data`, uid 33) may not be able to write to `storage/`, `bootstrap/cache/`, `content/`, `users/` or `public/img/`. Either give those folders to uid 33:
+
+```bash
+sudo chown -R 33:33 statamic/storage statamic/bootstrap/cache statamic/content statamic/users statamic/public
+```
+
+or run the containers as your own user (uncomment the `user:` lines in `docker-compose.yml` and set the PHP-FPM user in the image accordingly).
+
+---
+
+## Security notes
+
+- **Never commit `.env`, `statamic/.env` or `certs/`.** The script stops and asks if they aren't in `.gitignore`.
+- **Don't store GitHub tokens or passwords in plain-text notes or in git URLs.** If a token has been exposed, revoke it in **GitHub → Settings → Developer settings → Personal access tokens**.
+- For GitHub access, use SSH keys (`git@github.com:...`) or the GitHub CLI (`gh auth login`).
+- The script prints the CP password at the end so you can save it in your password manager.
+- Each environment needs its own `APP_KEY`: generate a new one on the server.
+- On Nginx servers, add the `default_server` catch-all once (see [Staging server](#staging-server-nginx-or-apache)) to protect the static cache from spoofed `Host` headers.

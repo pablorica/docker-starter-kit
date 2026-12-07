@@ -133,6 +133,11 @@ wordpress/wp-content/themes/*
 # Statamic
 # -------------------------
 
+
+# Track the bash script to scaffold a new local Statamic + Peak project on Docker,
+!new-statamic.sh
+
+
 # track the statamic docker config files
 !docker-compose.statamic.example.yml
 !docker-compose.statamic.override.yml
@@ -143,8 +148,8 @@ wordpress/wp-content/themes/*
 !docker_statamic
 
 # ignore everything in the "statamic" directory, except "env.example"
-statamic/*
-!statamic/env.example
+#statamic/*
+#!statamic/env.example
 
 
 # -------------------------

@@ -1,0 +1,59 @@
+# __PROJECT__ — Apache in front of the Statamic container (PHP-FPM)
+# /etc/apache2/sites-available/__PROJECT__.conf
+#
+# Template: new-statamic.sh replaces these placeholders for each project:
+#   __PROJECT__     project slug (log names)
+#   __DOMAIN__      staging domain (STAGING_DOMAIN)
+#   __SERVER_DIR__  project folder on the server (the one with docker-compose.yml)
+#   __FPM_PORT__    STATAMIC_SSL_PORT: on the server, docker-compose.remote.yml publishes
+#                   PHP-FPM on 127.0.0.1:${STATAMIC_SSL_PORT}
+#
+# NOT the WordPress apache.conf.staging: WordPress's container speaks HTTP (ProxyPass),
+# the Statamic container speaks FastCGI, so Apache serves public/ itself and only
+# hands .php to PHP-FPM.
+#
+# Modules (Apache 2.4.26+): sudo a2enmod proxy proxy_fcgi rewrite headers
+# Test: sudo apachectl configtest      Reload: sudo systemctl reload apache2
+# HTTPS: sudo certbot --apache -d __DOMAIN__
+#
+# IMPORTANT: certbot copies this VirtualHost into __PROJECT__-le-ssl.conf (port 443),
+# which is the one that actually serves the site. If you change this file after
+# running certbot, make the same change in the -le-ssl.conf file.
+
+<VirtualHost *:80>
+    ServerName __DOMAIN__
+    DocumentRoot __SERVER_DIR__/statamic/public
+
+    # 50 MB, same as post_max_size in docker/php/conf.d/custom.ini
+    LimitRequestBody 52428800
+
+    <Directory __SERVER_DIR__/statamic/public>
+        Options -Indexes +FollowSymLinks
+        # Laravel's public/.htaccess sends every non-file URL to index.php
+        AllowOverride All
+        Require all granted
+    </Directory>
+
+    # Hidden files and folders (.git, .env…) → 404, except .well-known (Let's Encrypt)
+    RewriteEngine On
+    RewriteRule "(^|/)\.(?!well-known/)" - [R=404,L]
+
+    # ── PHP → the statamic container (FastCGI on 127.0.0.1) ─────────────────────
+    <FilesMatch "\.php$">
+        SetHandler "proxy:fcgi://127.0.0.1:__FPM_PORT__"
+    </FilesMatch>
+    # Apache knows the HOST path; PHP-FPM needs the CONTAINER path
+    ProxyFCGISetEnvIf "true" SCRIPT_FILENAME "/var/www/html/public%{reqenv:SCRIPT_NAME}"
+    ProxyFCGISetEnvIf "true" DOCUMENT_ROOT   "/var/www/html/public"
+    ProxyTimeout 300
+
+    # Long cache for assets
+    <IfModule mod_headers.c>
+        <FilesMatch "\.(css|js|mjs|jpe?g|png|gif|svg|webp|avif|ico|woff2?|ttf|otf)$">
+            Header set Cache-Control "public, max-age=604800"
+        </FilesMatch>
+    </IfModule>
+
+    ErrorLog ${APACHE_LOG_DIR}/__PROJECT___error.log
+    CustomLog ${APACHE_LOG_DIR}/__PROJECT___access.log combined
+</VirtualHost>
