@@ -17,6 +17,7 @@ It follows the same steps as the manual installation, using `~/Dockers/default` 
 - [How the stack fits together](#how-the-stack-fits-together)
 - [Vite dev server (HMR)](#vite-dev-server-hmr)
 - [Staging server (Nginx or Apache)](#staging-server-nginx-or-apache)
+- [Deploying with deploy.py](#deploying-with-deploypy)
 - [Personal defaults](#personal-defaults)
 - [Manual installation (step by step)](#manual-installation-step-by-step)
 - [Useful commands](#useful-commands)
@@ -54,6 +55,9 @@ You also need the template project at `~/Dockers/default` with these files:
 | `statamic/vite.config.docker.mjs` | `statamic/vite.config.docker.mjs` |
 | `statamic/env.example` | `statamic/.env`, only for a repository without its own `.env.example` |
 | `docs/STATAMIC.md`, `docs/statamic-replace-email-in-content.md`, `docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md` | `docs/` (optional: a warning if missing) |
+| `deploy_statamic.py` | `deploy.py` (optional) |
+| `deploy.ini.example` | `deploy.ini.example` (optional) |
+| `docs/DEPLOY_STATAMIC.md` | `docs/DEPLOY.md` (optional) |
 
 For new projects pushed to GitHub, you need an **empty** GitHub repository and GitHub access through SSH keys or the `gh` CLI.
 
@@ -214,7 +218,7 @@ To change the version of an existing project later: edit `PHP_VERSION` in `.env`
 
 1. **Pre-flight checks.** docker, docker compose, mkcert, git, perl and curl are installed and Docker is running. Every template file exists and the project folder doesn't exist yet or is empty.
 2. **Project folder and SSL certificate.** Creates `~/Dockers/<slug>/certs` and runs `mkcert` for `<slug>.localhost`. (No `pma.` name: a Statamic project has no database or phpMyAdmin.)
-3. **Copies the template files** from `~/Dockers/default`, renaming them (e.g. `Caddyfile.statamic.example` becomes `Caddyfile`).
+3. **Copies the template files** from `~/Dockers/default`, renaming them (e.g. `Caddyfile.statamic.example` becomes `Caddyfile`, `deploy_statamic.py` becomes `deploy.py`).
 4. **Creates `.env`** (the Docker stack's settings) from `env.statamic.example`:
    - replaces `default` with the slug (`COMPOSE_PROJECT_NAME`, container names, `STATAMIC_HOST`, the CP logo path)
    - replaces ports `8462` and `5175` with the new ones
@@ -376,6 +380,8 @@ And in `statamic/.env` on the server: a new `APP_KEY` (`php artisan key:generate
 
 ### Deploying
 
+Use `deploy.py` from your computer: see [Deploying with deploy.py](#deploying-with-deploypy). These are the server-side steps it runs, in case you need to run them by hand on the server:
+
 ```bash
 cd <server-dir>
 git pull
@@ -388,6 +394,43 @@ docker compose exec -u www-data statamic php artisan optimize
 docker compose restart statamic                                               # with OPCACHE_VALIDATE_TIMESTAMPS=0
 docker compose ps                                                             # statamic only: no caddy, no node
 ```
+
+---
+
+## Deploying with deploy.py
+
+Each project gets `deploy.py`, which uploads your local changes to the staging or production server. The full guide is `docs/DEPLOY.md` in the project (`docs/DEPLOY_STATAMIC.md` in the template).
+
+```bash
+cd ~/Dockers/<project>
+python3 deploy.py --dry-run            # checks + list of changes, the live site isn't touched
+python3 deploy.py --env staging        # deploy (asks for the SSH host and server folder the first time)
+python3 deploy.py --env production --rollback   # restore the latest backup
+```
+
+In short, it:
+
+1. stops if anything isn't committed (in the project, or in `statamic/` for app-only repositories)
+2. builds the assets in the local `node` container (`npm run build`)
+3. uploads the code to a copy on the server, shows what will change in the live folder and asks for confirmation
+4. backs up the live code (the last 5 are kept), then copies the changes in with `sudo rsync`
+5. sets the owner to `www-data` and the permissions, then runs `composer install --no-dev` and clears and rebuilds the caches inside the `statamic` container
+6. restarts `statamic` when `OPCACHE_VALIDATE_TIMESTAMPS=0`, or rebuilds it when `docker/` or a compose file changed
+7. checks that `STATAMIC_URL` (from the server's `.env`) responds
+
+It **never uploads or deletes** server data: the `.env` files, `content/`, `users/`, `storage/`, uploaded assets, the Glide and static caches, and `vendor/`. Content edited in the Control Panel stays on the server.
+
+Before the first deploy, the server needs:
+
+- the project folder set up as in [Staging server](#staging-server-nginx-or-apache), with its own `.env` (including `COMPOSE_FILE=docker-compose.yml:docker-compose.remote.yml`) and `statamic/.env`
+- an SSH user that is root or can use `sudo`
+- the `vendor` and Composer-cache volumes owned by `www-data`, once, after the first `docker compose up -d` (they start out owned by root, so `composer install` as `www-data` would fail):
+
+  ```bash
+  docker compose exec -u root statamic sh -c 'mkdir -p vendor && chown -R www-data:www-data vendor /tmp/composer'
+  ```
+
+Your answers (SSH host and server folder) are saved per environment in `deploy.ini`, next to `deploy.py`. `deploy.ini.example` shows every setting. If you save the sudo password there, `deploy.py` sets the file to mode `600` and ignores it locally in `.git/info/exclude`. It never goes into git.
 
 ---
 
@@ -452,6 +495,9 @@ cp -R ../default/docker_statamic docker
 mkdir -p docs
 cp ../default/docs/STATAMIC.md ../default/docs/statamic-replace-email-in-content.md docs/
 cp ../default/docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md docs/
+cp ../default/deploy_statamic.py deploy.py
+cp ../default/deploy.ini.example deploy.ini.example
+cp ../default/docs/DEPLOY_STATAMIC.md docs/DEPLOY.md
 ```
 
 #### Create and edit the `.env` file

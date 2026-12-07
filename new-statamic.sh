@@ -53,6 +53,10 @@ OPTIONAL_FILES=(
   "docs/STATAMIC.md:docs/STATAMIC.md"
   "docs/statamic-replace-email-in-content.md:docs/statamic-replace-email-in-content.md"
   "docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md:docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md"
+  # Deployment to staging/production (see docs/DEPLOY.md in the project)
+  "deploy_statamic.py:deploy.py"
+  "deploy.ini.example:deploy.ini.example"
+  "docs/DEPLOY_STATAMIC.md:docs/DEPLOY.md"
 )
 # Vite dev-server settings for Docker: template path, and the file name inside the app
 # (copied into the project's statamic/, never overwrites)

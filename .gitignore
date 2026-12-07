@@ -197,6 +197,9 @@ wordpress/wp-content/themes/*
 # VS Code
 !.stubs
 
+# Statamic
+!deploy_statamic.py
+
 
 # Wordpress: track these mu-plugins, plugins, and themes
 !env.wordpress
