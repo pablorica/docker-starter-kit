@@ -145,7 +145,7 @@ The script clones the repository and looks for the Statamic app (a `composer.jso
 | **Whole project**: the repo has `statamic/composer.json` (Docker files + `statamic/`, like the projects this script creates) | The repository root **is** the project folder. Our template files are copied first, then every repository file that isn't there yet is restored. Where the repository has its own `docker-compose.yml`, `Caddyfile`, `docker/`…, **ours stay in place** and git shows them as modified |
 | **App only**: `composer.json` at the repo root | The repository goes into `statamic/` with its own `.git`. Our Docker files sit around it in the project folder, outside the repository |
 
-Then it creates `statamic/.env` from the repository's `.env.example` (or the template's `statamic/env.example`), sets `APP_URL`, runs `composer install`, generates `APP_KEY` if it's empty, clears the caches, installs the npm packages and runs a build.
+Then it creates `statamic/.env` from the repository's `.env.example` (or the template's `statamic/env.example`), comments out `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`APP_URL` there (they come from the root `.env`), runs `composer install`, generates `APP_KEY` if it's empty, clears the caches, installs the npm packages and runs a build.
 
 At the end it lists what to review:
 
@@ -249,7 +249,13 @@ Two `.env` files:
 | `.env` (project root) | The Docker stack: ports, container names, `APP_NAME`, `APP_ENV`, `STATAMIC_DEBUG`, `STATAMIC_URL`, OPcache. Read by `docker-compose.yml` |
 | `statamic/.env` | The app: `APP_KEY`, mail, Statamic settings, licence key |
 
-`docker-compose.yml` passes `APP_NAME`, `APP_ENV`, `APP_DEBUG` (from `STATAMIC_DEBUG`) and `APP_URL` (from `STATAMIC_URL`) into the containers, and real environment variables win over `statamic/.env`. So **change those four in the root `.env`**, then run `docker compose up -d statamic`. Editing them in `statamic/.env` has no effect inside Docker.
+`docker-compose.yml` passes `APP_NAME`, `APP_ENV`, `APP_DEBUG` (from `STATAMIC_DEBUG`) and `APP_URL` (from `STATAMIC_URL`) to the containers, and real environment variables win over `statamic/.env`. So these four live **only in the root `.env`**. The script comments them out in `statamic/.env`, e.g.:
+
+```ini
+# APP_URL="https://tm-studio.localhost:8463"   <- set in the project root .env (docker-compose.yml)
+```
+
+To change one, edit the root `.env`, then run `docker compose up -d statamic node`. Containers only read environment variables when they're created.
 
 `vendor/` and `node_modules/` live in Docker volumes (`<slug>_vendor`, `<slug>_node_modules`), not on your Mac. That's faster and keeps them out of the project folder. To see what's in them, use `docker compose exec statamic ls vendor`.
 
@@ -513,7 +519,7 @@ docker compose exec -u www-data statamic touch database/database.sqlite
 docker compose exec -u www-data statamic php artisan migrate --force
 ```
 
-Set `APP_URL="https://<project>.localhost:<ssl-port>"` in `statamic/.env`.
+In `statamic/.env`, comment out `APP_NAME`, `APP_ENV`, `APP_DEBUG` and `APP_URL`: they come from the root `.env` (see [How the stack fits together](#how-the-stack-fits-together)).
 
 #### Peak (optional)
 
@@ -547,7 +553,7 @@ git clone git@github.com:<github-user>/<project>.git statamic
 Then, in both cases:
 
 ```bash
-cp statamic/.env.example statamic/.env             # set APP_URL="https://<project>.localhost:<ssl-port>"
+cp statamic/.env.example statamic/.env             # then comment out APP_NAME, APP_ENV, APP_DEBUG and APP_URL
 docker compose exec -u www-data statamic composer install
 docker compose exec -u www-data statamic php artisan key:generate   # only if APP_KEY is empty
 docker compose exec -u www-data statamic php please stache:clear
@@ -708,7 +714,7 @@ You can reuse the same slug and ports. Pre-answer what you already know, so the 
 | `npm install` hangs after *"npm warn deprecated puppeteer@…"* | Puppeteer is downloading Chrome, which can hang in the Alpine container (no ARM build). `docker-compose.yml` sets `PUPPETEER_SKIP_DOWNLOAD=true` for the `node` service so it's skipped. In older projects, add it there, or run `docker compose exec -e PUPPETEER_SKIP_DOWNLOAD=true -e PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true node npm install`. |
 | Vite doesn't notice file changes | Set `VITE_USE_POLLING=true` in the root `.env`, then `docker compose up -d node`. |
 | HMR doesn't connect (`wss://…/_vite/ws` fails) | Vite must run with `--config vite.config.docker.mjs`, and the `Caddyfile` must have the Vite routes. `docker compose logs caddy`. |
-| `APP_NAME`/`APP_URL`/`APP_DEBUG` changes in `statamic/.env` do nothing | Inside Docker they come from the root `.env` (see [How the stack fits together](#how-the-stack-fits-together)). |
+| `APP_NAME`/`APP_URL`/`APP_DEBUG` changes in `statamic/.env` do nothing | They come from the root `.env`: change them there, then `docker compose up -d statamic node` (see [How the stack fits together](#how-the-stack-fits-together)). |
 | Changes to PHP files don't show | `OPCACHE_VALIDATE_TIMESTAMPS` is `0` (production setting). Set it to `1` locally, or `docker compose restart statamic`. |
 | "Statamic Pro is required" when creating a user | The site already has users and Pro is off. Set `STATAMIC_PRO_ENABLED=true` in `statamic/.env` (a Pro licence is needed in production). |
 | *"your php version (8.4.x) does not satisfy that requirement"* | The repository's `composer.lock` needs an older PHP. See [PHP version](#php-version): set `PHP_VERSION=8.3` (or the live server's version) in `.env`, then `docker compose up -d --build statamic` and `composer install` again. |

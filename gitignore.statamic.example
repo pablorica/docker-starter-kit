@@ -173,15 +173,18 @@ vite.config.js
 
 
 # Ignore docker configurations
-docker/node/Dockerfile
-docker/php/Dockerfile
-docker/php/conf.d/custom.ini
-docker/php/conf.d/opcache.ini
+#docker/node/Dockerfile
+#docker/php/Dockerfile
+#docker/php/conf.d/custom.ini
+#docker/php/conf.d/opcache.ini
 
 
-docker-compose.override.yml
-docker-compose.yml
-Caddyfile
+#docker-compose.override.yml
+#docker-compose.yml
+#Caddyfile
+
+# Ignore docker example configurations
+*.example
 
 # -------------------------
 # BEGIN Whitelisted Files
@@ -197,10 +200,11 @@ Caddyfile
 !.browserslist
 !README.md
 !CHANGELOG.md
-# -- sometimes these files won't be ignored becuse
-# -- they are needed for DO app
-# !package-lock.json
-# !composer.lock
+!package-lock.json
+!composer.lock
+
+## Track staging environment
+!env.statamic.example
 
 
 # Migration files
@@ -224,31 +228,41 @@ Caddyfile
 #!content/assets/*.*
 #!content/navigation/*.*
 
-# Track example files, if they exist
-!*.example
 
-
-
-# track favicon and logo if they exist
+# public/: ignored, except the files below.
+# A file can only be re-included if its folder is re-included first (!folder/ then folder/*).
 !statamic/public/
 statamic/public/*
+# Front controller: without it every page says "File not found." on a fresh clone
+!statamic/public/index.php
+!statamic/public/.htaccess
+!statamic/public/robots.txt
+# Favicons in public/ (the generic whitelist above runs before statamic/public/*, so repeat it here)
+!statamic/public/favicon*.ico
+!statamic/public/favicon*.png
+!statamic/public/browserconfig.xml
+!statamic/public/manifest.json
+!statamic/public/site.webmanifest
+!statamic/public/favicons/
+# Logo: change the file name per project
 !statamic/public/visuals/
 statamic/public/visuals/*
-!statamic/public/visuals/archio-logo.svg
-!statamic/public/favicons/
+!statamic/public/visuals/*.svg
 
 
 # track peak image, if it exists
 #!statamic/public/images/a-peak.jpg
 
 # track marker image, if it exists
+!statamic/public/assets/
+statamic/public/assets/*
 !statamic/public/assets/marker.png
 
 # track these globals, if they exist
 !statamic/content/
 statamic/content/*
-statamic/statamic/content/globals/*
-content/globals/*.*
+!statamic/content/globals/
+statamic/content/globals/*
 !statamic/content/globals/collections_settings.yaml
 
 

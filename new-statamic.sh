@@ -137,6 +137,17 @@ set_env_in() {
 }
 set_env() { set_env_in .env "$@"; }
 get_env_in() { sed -n "s/^$2=//p" "$1" | tail -n1 | sed -e 's/[[:space:]]#.*$//' -e "s/^['\"]//" -e "s/['\"]\$//"; }
+# APP_NAME, APP_ENV, APP_DEBUG and APP_URL come from the root .env (docker-compose.yml passes them
+# to the containers, and real environment variables win over statamic/.env). Comment them out in
+# statamic/.env, so the root .env is the only place to change them.
+APP_KEYS_IN_ROOT="APP_NAME APP_ENV APP_DEBUG APP_URL"
+app_env_to_root() {
+  local f=statamic/.env k
+  [[ -f $f ]] || return 0
+  for k in $APP_KEYS_IN_ROOT; do
+    K=$k perl -pi -e 's/^(\Q$ENV{K}\E=.*)$/# $1   <- set in the project root .env (docker-compose.yml)/' "$f"
+  done
+}
 # file_replace FILE FROM TO   (literal text)
 file_replace() { FROM=$2 TO=$3 perl -pi -e 's/\Q$ENV{FROM}\E/$ENV{TO}/g' "$1"; }
 
@@ -512,7 +523,6 @@ if [[ $INSTALL_MODE == new ]]; then
   php_run php artisan key:generate --ansi
   php_run php -r "file_exists('database/database.sqlite') || touch('database/database.sqlite');"
   php_run php artisan migrate --force --ansi || warn "migrate failed (only needed for database features)."
-  set_env_in statamic/.env APP_URL "$SITE_URL" dquote
 
   if [[ $DO_PEAK == y ]]; then
     step "Installing the Peak starter kit"
@@ -526,12 +536,13 @@ if [[ $INSTALL_MODE == new ]]; then
     else
       php_run "${peak_cmd[@]}" --no-interaction || die "Peak install failed. See the output above."
     fi
-    # Peak rewrites .env from its presets: make sure APP_URL is ours
-    set_env_in statamic/.env APP_URL "$SITE_URL" dquote
   fi
+  app_env_to_root
+  info "statamic/.env: APP_NAME/APP_ENV/APP_DEBUG/APP_URL commented out — they're set in the root .env."
 else
   step "Installing the repository's dependencies"
-  set_env_in statamic/.env APP_URL "$SITE_URL" dquote
+  app_env_to_root
+  info "statamic/.env: APP_NAME/APP_ENV/APP_DEBUG/APP_URL commented out — they're set in the root .env."
   composer_install_repo
   if [[ -z $(get_env_in statamic/.env APP_KEY) ]]; then
     php_run php artisan key:generate --ansi
