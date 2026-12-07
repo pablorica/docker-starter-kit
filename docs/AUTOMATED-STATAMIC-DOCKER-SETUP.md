@@ -20,6 +20,7 @@ It follows the same steps as the manual installation, using `~/Dockers/default` 
 - [Personal defaults](#personal-defaults)
 - [Manual installation (step by step)](#manual-installation-step-by-step)
 - [Useful commands](#useful-commands)
+- [Stopping the script and starting again](#stopping-the-script-and-starting-again)
 - [Troubleshooting](#troubleshooting)
 - [Security notes](#security-notes)
 
@@ -84,7 +85,7 @@ PROJECT=tm-studio SITE_TITLE="TM Studio" INSTALL_MODE=new ./new-statamic.sh
 PROJECT=archio INSTALL_MODE=repo STATAMIC_REPO=git@github.com:pablorica/archio.git ./new-statamic.sh
 ```
 
-Variable names: `DOCKERS_DIR`, `TEMPLATE_DIR`, `PROJECT`, `INSTALL_MODE` (new/repo), `STATAMIC_REPO`, `REPO_BRANCH`, `SITE_TITLE`, `SSL_PORT`, `NODE_PORT`, `STAGING_DOMAIN`, `SERVER_DIR`, `DO_PEAK` (y/n), `PEAK_INTERACTIVE` (y/n), `CREATE_USER` (y/n), `CP_NAME`, `CP_EMAIL`, `CP_PASSWORD`, `DO_GIT` (y/n), `GITHUB_ORG`, `GITHUB_REPO`, `OPEN_BROWSER` (y/n), `START_VITE` (y/n).
+Variable names: `DOCKERS_DIR`, `TEMPLATE_DIR`, `PROJECT`, `INSTALL_MODE` (new/repo), `STATAMIC_REPO`, `REPO_BRANCH`, `SITE_TITLE`, `SSL_PORT`, `NODE_PORT`, `PHP_VERSION`, `STAGING_DOMAIN`, `SERVER_DIR`, `DO_PEAK` (y/n), `PEAK_INTERACTIVE` (y/n), `CREATE_USER` (y/n), `CP_NAME`, `CP_EMAIL`, `CP_PASSWORD`, `DO_GIT` (y/n), `GITHUB_ORG`, `GITHUB_REPO`, `OPEN_BROWSER` (y/n), `START_VITE` (y/n).
 
 ---
 
@@ -101,6 +102,7 @@ Variable names: `DOCKERS_DIR`, `TEMPLATE_DIR`, `PROJECT`, `INSTALL_MODE` (new/re
 | Site name | the slug | `APP_NAME` |
 | HTTPS port | the highest WordPress/Statamic SSL port in your other projects + 1 | `STATAMIC_SSL_PORT` (replaces `8462`). On the server, the same port is PHP-FPM's |
 | Node/Vite port | HTTPS port − 3200 | `NODE_PORT` (replaces `5175`) |
+| PHP version | `8.4` | `PHP_VERSION`: the `statamic` container is built from `php:<version>-fpm`. For an existing site, use the live server's version (see [PHP version](#php-version)) |
 | Staging domain | `beta.<slug>.tm-studio.co.uk` | `server_name` / `ServerName` in the staging configs |
 | Project folder on the staging server | `/data/webs/<slug>` | `root` / `DocumentRoot` in the staging configs |
 | Install the Peak starter kit? | yes | New sites only. No = plain Statamic |
@@ -158,6 +160,22 @@ At the end it lists what to review:
 
 `git diff -- docker-compose.yml` shows exactly what our version changes compared to the repository's. Keep whichever is better for each file and commit the result. For an app-only repository, the script lists any Docker or server files inside `statamic/` for you to compare by hand.
 
+### PHP version
+
+An existing project's `composer.lock` was resolved for the PHP version it was built with. Some locked packages don't allow newer PHP (e.g. `nette/utils` v4.0.4 requires PHP below 8.4), and Composer then stops with *"your php version (8.4.x) does not satisfy that requirement"*.
+
+When that happens, the script doesn't stop. It offers:
+
+| Choice | What it does | When to use it |
+|---|---|---|
+| **1) Rebuild with another PHP version** | Sets `PHP_VERSION` in `.env`, rebuilds the `statamic` container, and runs `composer install` again. `composer.lock` isn't touched | **Recommended.** Use the live server's PHP version, so local matches production |
+| 2) Update only the blocking packages | `composer update --with-all-dependencies <the packages in the error>`. Changes `composer.lock` | When you're moving the site to a newer PHP anyway. Review `git diff composer.lock` and test before deploying |
+| 3) Stop | — | To decide later |
+
+To avoid the question, answer the PHP version up front, e.g. `PHP_VERSION=8.3 ./new-statamic.sh`. To check the live server's version: `php -v` there (or `docker compose exec statamic php -v` if it runs this stack).
+
+To change the version of an existing project later: edit `PHP_VERSION` in `.env`, then `docker compose up -d --build statamic`.
+
 > The repository's content and users come with it, so log in with an existing CP account. If `users/` is ignored in that repository, the script creates the super user you asked for.
 
 ---
@@ -174,8 +192,8 @@ At the end it lists what to review:
    - leaves `STATAMIC_URL` as it is: `https://${STATAMIC_HOST}:${STATAMIC_SSL_PORT}`, which Docker Compose fills in
 5. **Fills in the staging configs** (`nginx.conf.staging`, `apache.conf.staging`): staging domain, server folder and PHP-FPM port.
 6. **Repo mode: clones the repository** as described [above](#existing-repository).
-7. **Starts Docker.** Pulls `caddy:2`, builds the `statamic` (PHP 8.4-FPM) and `node` images with `--pull` so their base images are refreshed, and starts everything. Then it gives the `vendor` and Composer-cache volumes to `www-data`, the PHP-FPM user.
-8. **Installs Statamic** (new) or the repository's dependencies (repo), as described above. All PHP commands run as `www-data`, so cache and content files stay writable by the site.
+7. **Starts Docker.** Pulls `caddy:2`, builds the `statamic` (PHP-FPM, `PHP_VERSION`) and `node` images with `--pull` so their base images are refreshed, and starts everything. Then it gives the `vendor` and Composer-cache volumes to `www-data`, the PHP-FPM user.
+8. **Installs Statamic** (new) or the repository's dependencies (repo), as described above. If an existing `composer.lock` doesn't fit the PHP version, it asks what to do (see [PHP version](#php-version)). All PHP commands run as `www-data`, so cache and content files stay writable by the site.
 9. **Front end.** Copies `vite.config.docker.mjs` into `statamic/` (see [Vite dev server](#vite-dev-server-hmr)), then runs `npm install` and `npm run build` in the `node` container, so the site works even without the dev server.
 10. **Control Panel user.** `php please make:user <email> --super`.
 11. **GitHub** (new sites only): `git init`, adopts the remote history if the repository already has commits (e.g. a LICENSE), stops and asks if `.env`, `statamic/.env` or `certs/local-key.pem` isn't ignored, then commits and pushes.
@@ -190,7 +208,7 @@ If a command fails, the script stops and shows the line that failed.
 
 | Service | Image | Job |
 |---|---|---|
-| `statamic` | built from `docker/php` (PHP 8.4-FPM, Imagick, Composer) | Runs Statamic. Speaks FastCGI on port 9000, not HTTP |
+| `statamic` | built from `docker/php` (PHP-FPM in the `PHP_VERSION` from `.env`, default 8.4; Imagick, Composer) | Runs Statamic. Speaks FastCGI on port 9000, not HTTP |
 | `caddy` | `caddy:2` | **Local only** (`local-only` profile). HTTPS on `https://<slug>.localhost:<port>`, serves `public/` and hands `.php` to `statamic`. Also proxies the Vite dev server |
 | `node` | built from `docker/node` | Runs npm and Vite. Kept alive with `tail -f /dev/null`, so you use `docker compose exec node …` |
 
@@ -315,6 +333,7 @@ Start from a copy of the local `.env`, then change these values:
 | `STATAMIC_URL` | `https://<staging-domain>` (replace the whole line) | The public URL, without a port |
 | `APP_ENV` | `production` (or `staging`) | |
 | `STATAMIC_DEBUG` | `false` | No error details to visitors |
+| `PHP_VERSION` | the server's target version | Keep it the same as local, so `composer.lock` installs the same way |
 | `OPCACHE_VALIDATE_TIMESTAMPS` | `0` | Faster. After each deploy, run `docker compose restart statamic` |
 
 And in `statamic/.env` on the server: a new `APP_KEY` (`php artisan key:generate`), the Statamic licence key, real mail settings, and `STATAMIC_STATIC_CACHING_STRATEGY` if you use static caching.
@@ -367,6 +386,7 @@ These are the same steps the script runs, in case you need to run any of them by
 |---|---|
 | `<project>` | `tm-studio` |
 | `<ssl-port>` / `<node-port>` | `8466` / `5266` |
+| `<php-version>` | `8.4` (new) or the live server's version, e.g. `8.3` |
 | `<staging-domain>` | `beta.tm-studio.tm-studio.co.uk` |
 | `<server-dir>` | `/data/webs/tm-studio` |
 | `<github-user>` | `pablorica` |
@@ -412,7 +432,7 @@ Replace in `.env`:
 | `8462` | `<ssl-port>` (`STATAMIC_SSL_PORT`) |
 | `5175` | `<node-port>` (`NODE_PORT`) |
 
-and set `APP_NAME='<Site name>'`. Leave `STATAMIC_URL` as it is: Docker Compose fills in `${STATAMIC_HOST}` and `${STATAMIC_SSL_PORT}`. To see the final values: `docker compose config --environment`.
+and set `APP_NAME='<Site name>'`. For an existing site, set `PHP_VERSION` to the live server's version (e.g. `8.3`). Leave `STATAMIC_URL` as it is: Docker Compose fills in `${STATAMIC_HOST}` and `${STATAMIC_SSL_PORT}`. To see the final values: `docker compose config --environment`.
 
 #### Fill in the staging configs
 
@@ -572,12 +592,79 @@ Clearing caches: see "Clear cache and static files" in `docs/STATAMIC.md`.
 
 ---
 
+## Stopping the script and starting again
+
+To stop the script at any point, press `Ctrl+C`. Nothing is undone automatically, and the script refuses to run again while the project folder exists. So clean up before you rerun it. What's left over depends on when you stopped it:
+
+| Left over | Created by | Why it matters |
+|---|---|---|
+| The project folder `~/Dockers/<slug>` | Step 1 | The script stops with *"already exists and isn't empty"* |
+| A temporary clone `~/Dockers/.<slug>-clone.XXXXXX` | Repo mode, while cloning | Harmless, but takes space |
+| Containers `statamic_<slug>`, `caddy_<slug>`, `node_<slug>` | *Starting Docker* and later | **They keep running** and hold the ports (*"Port … looks busy"*, then *"port is already allocated"*). With the same slug, the new containers also clash by name |
+| Volumes `<slug>_vendor`, `<slug>_node_modules`, `<slug>_composer_cache` | *Starting Docker* and later | A rerun would reuse them, e.g. a `vendor/` installed for the wrong PHP version |
+| Images `<slug>-statamic`, `<slug>-node` | *Starting Docker* | Harmless (rebuilt on the next run), but they take space |
+
+Deleting the folder **doesn't** stop the containers. Always stop Docker first.
+
+### Clean up: the project folder still exists
+
+```bash
+cd ~/Dockers/<slug>
+docker compose --profile local-only down -v --remove-orphans --rmi local   # containers, volumes and the built images
+cd ~/Dockers
+rm -rf <slug> .<slug>-clone.*
+```
+
+`-v` removes the volumes. `--rmi local` removes the images built for this project (not `caddy:2`).
+
+### Clean up: you already deleted the folder
+
+```bash
+SLUG=<slug>
+docker rm -f "statamic_$SLUG" "caddy_$SLUG" "node_$SLUG" 2>/dev/null
+docker volume rm "${SLUG}_vendor" "${SLUG}_node_modules" "${SLUG}_composer_cache" 2>/dev/null
+docker image rm "${SLUG}-statamic" "${SLUG}-node" 2>/dev/null
+rm -rf ~/Dockers/."$SLUG"-clone.*
+```
+
+`2>/dev/null` hides the "no such container/volume" messages for things that were never created.
+
+### Check that nothing is left
+
+```bash
+SLUG=<slug>
+docker ps -a --format '{{.Names}}' | grep "$SLUG"     # containers: should print nothing
+docker volume ls --format '{{.Name}}' | grep "$SLUG"  # volumes: should print nothing
+lsof -nP -iTCP:<ssl-port> -sTCP:LISTEN                # port: should print nothing
+lsof -nP -iTCP:<node-port> -sTCP:LISTEN
+```
+
+If a port is still busy, find out who holds it:
+
+```bash
+docker ps --format 'table {{.Names}}\t{{.Ports}}' | grep <ssl-port>
+```
+
+If it's another project's container, stop that project (`cd ~/Dockers/<other> && docker compose down`) or choose different ports.
+
+### Run the script again
+
+```bash
+cd ~/Dockers
+./new-statamic.sh
+```
+
+You can reuse the same slug and ports. Pre-answer what you already know, so the questions you've answered before are skipped, e.g. `PHP_VERSION=8.3 ./new-statamic.sh`. See [Pre-answering questions](#pre-answering-questions).
+
+---
+
 ## Troubleshooting
 
 | Problem | What to check |
 |---|---|
 | "Port X looks busy" / "already set in another project's .env" | Another project uses that port. Stop it with `docker compose down`, or choose different ports. |
-| "… already exists and isn't empty" after a failed run | Remove the half-made project: `cd ~/Dockers/<project> && docker compose down -v`, then delete the folder and run the script again. |
+| "… already exists and isn't empty" after a failed run | Remove the half-made project, containers and volumes first. See [Stopping the script and starting again](#stopping-the-script-and-starting-again). |
+| "Port … looks busy" with the ports of an earlier attempt | That attempt's containers are still running. See [Stopping the script and starting again](#stopping-the-script-and-starting-again). |
 | Browser shows a certificate warning | Run `mkcert -install` once, then restart the browser. |
 | `502` from Caddy | `statamic` isn't running: `docker compose ps`, `docker compose logs statamic`. |
 | `500` error page | `statamic/storage/logs/laravel.log`. For the full error in the browser, set `STATAMIC_DEBUG=true` in the **root** `.env`, then `docker compose up -d statamic`. |
@@ -585,11 +672,13 @@ Clearing caches: see "Clear cache and static files" in `docs/STATAMIC.md`.
 | CSS/JS don't load, requests to `/@vite/client` fail | `public/hot` is left over from a dev server that was killed. Delete it: `rm statamic/public/hot`. |
 | `APP_URL is not set` / "Cannot read properties of undefined (reading 'startsWith')" | The `node` service has no `APP_URL`. Check its `environment:` in `docker-compose.yml` (it comes from `STATAMIC_URL`). |
 | "Unable to find Valet certificate files" | The project's `vite.config.js` uses `detectTls`. Set it to `false` (see [Vite dev server](#vite-dev-server-hmr)). |
+| `npm install` hangs after *"npm warn deprecated puppeteer@…"* | Puppeteer is downloading Chrome, which can hang in the Alpine container (no ARM build). `docker-compose.yml` sets `PUPPETEER_SKIP_DOWNLOAD=true` for the `node` service so it's skipped. In older projects, add it there, or run `docker compose exec -e PUPPETEER_SKIP_DOWNLOAD=true -e PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true node npm install`. |
 | Vite doesn't notice file changes | Set `VITE_USE_POLLING=true` in the root `.env`, then `docker compose up -d node`. |
 | HMR doesn't connect (`wss://…/_vite/ws` fails) | Vite must run with `--config vite.config.docker.mjs`, and the `Caddyfile` must have the Vite routes. `docker compose logs caddy`. |
 | `APP_NAME`/`APP_URL`/`APP_DEBUG` changes in `statamic/.env` do nothing | Inside Docker they come from the root `.env` (see [How the stack fits together](#how-the-stack-fits-together)). |
 | Changes to PHP files don't show | `OPCACHE_VALIDATE_TIMESTAMPS` is `0` (production setting). Set it to `1` locally, or `docker compose restart statamic`. |
 | "Statamic Pro is required" when creating a user | The site already has users and Pro is off. Set `STATAMIC_PRO_ENABLED=true` in `statamic/.env` (a Pro licence is needed in production). |
+| *"your php version (8.4.x) does not satisfy that requirement"* | The repository's `composer.lock` needs an older PHP. See [PHP version](#php-version): set `PHP_VERSION=8.3` (or the live server's version) in `.env`, then `docker compose up -d --build statamic` and `composer install` again. |
 | Peak install failed | Read the output above it. The usual cause is a Composer conflict with the Statamic version. Run `docker compose exec -u www-data statamic php please starter-kit:install studio1902/statamic-peak --clear-site` again by hand. |
 | Clone failed | Check GitHub access: `ssh -T git@github.com` or `gh auth status`. |
 | `Permission denied` writing `storage/`, `content/`, `users/` | See Linux file permissions below. On macOS this shouldn't happen. |

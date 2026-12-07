@@ -1,5 +1,7 @@
 # docker/php/Dockerfile
-FROM php:8.4-fpm
+# PHP_VERSION comes from the project .env (build arg in docker-compose.yml)
+ARG PHP_VERSION=8.4
+FROM php:${PHP_VERSION}-fpm
 
 # System deps
 RUN apt-get update && apt-get install -y \

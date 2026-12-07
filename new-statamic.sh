@@ -147,6 +147,59 @@ php_run() { dc exec -T -u www-data statamic "$@"; }
 # Same, with a terminal, for commands that ask questions
 php_tty() { if [[ -t 0 && -t 1 ]]; then dc exec -u www-data statamic "$@"; else dc exec -T -u www-data statamic "$@"; fi; }
 node_run() { dc exec -T node "$@"; }
+# The vendor and composer-cache volumes start empty and owned by root: give them to www-data
+fix_volumes() { dc exec -T -u root statamic sh -c 'mkdir -p /var/www/html/vendor && chown -R www-data:www-data /var/www/html/vendor /tmp/composer'; }
+valid_php() { [[ $1 =~ ^8\.[0-9]$ ]]; }
+
+# composer install for an existing repository. If composer.lock doesn't fit the
+# container's PHP version, offer to rebuild with another PHP or update the blockers.
+composer_install_repo() {
+  local log tries=0 locked fix new_php
+  log=$(mktemp)
+  while :; do
+    if php_run composer install --no-interaction --prefer-dist --no-progress 2>&1 | tee "$log"; then
+      rm -f "$log"; return 0
+    fi
+    if ! grep -qi 'your php version' "$log" || (( ++tries > 3 )); then
+      rm -f "$log"; die "composer install failed. See the output above."
+    fi
+    locked=$(sed -n 's/.* - \([A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]*\) is locked to version.*/\1/p' "$log" | sort -u | tr '\n' ' ')
+    warn "The repository's composer.lock doesn't fit PHP $PHP_VERSION (the container's version)."
+    info "  1) Rebuild the statamic container with another PHP version (composer.lock stays as it is)."
+    info "     Recommended: use the live server's PHP version."
+    info "  2) Update only the packages that block PHP $PHP_VERSION (changes composer.lock):"
+    info "     ${locked:-(package names not found in the output)}"
+    info "  3) Stop"
+    fix=''; ask fix "Choose 1, 2 or 3" 1
+    case $fix in
+      1)
+        while :; do
+          new_php=''; ask new_php "PHP version (e.g. 8.3, 8.2)" "8.3"
+          valid_php "$new_php" && break
+          warn "Use a version like 8.3."
+        done
+        PHP_VERSION=$new_php
+        set_env PHP_VERSION "$PHP_VERSION"
+        step "Rebuilding the statamic container with PHP $PHP_VERSION"
+        dc build --pull statamic
+        dc up -d statamic
+        wait_for "the statamic container" 90 dc exec -T statamic php -v || die "The statamic container didn't start. Check: docker compose logs statamic"
+        fix_volumes
+        ;;
+      2)
+        [[ -n $locked ]] || { rm -f "$log"; die "Couldn't read the package names. Run composer update by hand."; }
+        # shellcheck disable=SC2086
+        php_run composer update --no-interaction --no-progress --with-all-dependencies $locked \
+          || { rm -f "$log"; die "composer update failed. See the output above."; }
+        warn "composer.lock changed: review it with git diff before committing."
+        ;;
+      *)
+        rm -f "$log"
+        die "Stopped. Set PHP_VERSION in $PROJECT_DIR/.env, run 'docker compose up -d --build statamic', then composer install."
+        ;;
+    esac
+  done
+}
 
 # ---------------------------------------------------------------------------
 # Pre-flight
@@ -233,6 +286,15 @@ else
   DO_PEAK=n
 fi
 
+while :; do
+  ask PHP_VERSION "PHP version for the statamic container (existing site: match the live server)" "8.4"
+  valid_php "$PHP_VERSION" && break
+  warn "Use a version like 8.4 or 8.3."; PHP_VERSION=''
+done
+if [[ $INSTALL_MODE == new ]] && (( ${PHP_VERSION#8.} < 3 )); then
+  warn "Statamic 6 needs PHP 8.3 or newer."
+fi
+
 ask_yn CREATE_USER "Create a Control Panel super user?" y
 if [[ $CREATE_USER == y ]]; then
   ask CP_NAME "CP user name" "$DEFAULT_CP_NAME"
@@ -281,6 +343,7 @@ cat <<EOF
     Site          $SITE_URL  ("$SITE_TITLE")
     Control Panel $SITE_URL/cp
     Ports         HTTPS $SSL_PORT · Node $NODE_PORT
+    PHP           $PHP_VERSION
     Staging       $STAGING_DOMAIN  ($SERVER_DIR, PHP-FPM on 127.0.0.1:$SSL_PORT)
     CP user       $( [[ $CREATE_USER == y ]] && echo "$CP_NAME <$CP_EMAIL>" || echo "no" )
     GitHub        ${GITHUB_REPO:-no}
@@ -328,6 +391,7 @@ set_env APP_NAME             "$SITE_TITLE" quote
 set_env STATAMIC_HOST        "$HOST"
 set_env STATAMIC_SSL_PORT    "$SSL_PORT"
 set_env NODE_PORT            "$NODE_PORT"
+set_env PHP_VERSION          "$PHP_VERSION"
 info "Containers: $(get_env_in .env STATAMIC_CONTAINER), $(get_env_in .env NODE_CONTAINER), $(get_env_in .env CADDY_CONTAINER)"
 info "APP_URL inside the containers: $SITE_URL"
 
@@ -407,8 +471,7 @@ dc up -d
 dc ps
 
 wait_for "the statamic container" 90 dc exec -T statamic php -v || die "The statamic container didn't start. Check: docker compose logs statamic"
-# The vendor and composer-cache volumes start empty and owned by root: give them to www-data
-dc exec -T -u root statamic sh -c 'mkdir -p /var/www/html/vendor && chown -R www-data:www-data /var/www/html/vendor /tmp/composer'
+fix_volumes
 
 # ---------------------------------------------------------------------------
 # 7. Statamic app
@@ -447,7 +510,7 @@ if [[ $INSTALL_MODE == new ]]; then
 else
   step "Installing the repository's dependencies"
   set_env_in statamic/.env APP_URL "$SITE_URL" dquote
-  php_run composer install --no-interaction --prefer-dist --no-progress
+  composer_install_repo
   if [[ -z $(get_env_in statamic/.env APP_KEY) ]]; then
     php_run php artisan key:generate --ansi
   fi
@@ -486,6 +549,7 @@ fi
 
 if [[ -f statamic/package.json ]]; then
   wait_for "the node container" 60 node_run node -v || die "The node container didn't start. Check: docker compose logs node"
+  info "npm install can take a few minutes on the first run (no progress is shown)."
   node_run npm install --no-audit --no-fund
   # A build, so the site works without the dev server (no "Vite manifest not found")
   node_run npm run build || warn "npm run build failed — see the output above."

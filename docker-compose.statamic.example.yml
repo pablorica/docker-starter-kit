@@ -15,6 +15,10 @@ services:
       APP_URL: ${STATAMIC_URL:-https://localhost}
       NODE_PORT: ${NODE_PORT:-5173}
       VITE_USE_POLLING: ${VITE_USE_POLLING:-false}
+      # Don't download Chrome on `npm install` (Puppeteer, used by Peak/Browsershot for social
+      # images). It's huge, there's no build for this Alpine/ARM container, and assets don't need it.
+      PUPPETEER_SKIP_DOWNLOAD: "true"            # Puppeteer 19+
+      PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"   # older Puppeteer
     volumes:
       - ./statamic:/var/www/html
       - node_modules:/var/www/html/node_modules   # stays inside Docker, never crosses to the Mac
@@ -35,6 +39,8 @@ services:
     build:
       context: ./docker/php
       dockerfile: Dockerfile
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.4}   # change it in .env, then: docker compose up -d --build statamic
     container_name: ${STATAMIC_CONTAINER:-statamic_app}
     working_dir: /var/www/html
     volumes:
