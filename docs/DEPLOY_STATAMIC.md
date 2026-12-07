@@ -54,8 +54,8 @@ If you'd rather not handle a password at all, passwordless sudo or deploying as 
 7. **Backs up** the current code to `~/deploy-backups` on the server, keeping the last 5.
 8. **Copies** the upload copy into the live folder with `sudo rsync`. The transfer from your computer can't use a sudo password, which is why there are two steps.
 9. **Owner and permissions:** `www-data:www-data`, folders `755`, files `644`. Only files that differ are changed, so this stays quick. `.env` files keep their own owner and mode.
-10. **Composer and caches**, as `www-data` inside the `statamic` container: `composer install --no-dev`, then `config:clear`, `cache:clear`, `view:clear`, `route:clear`, `optimize`, `stache:warm` and `static:clear`.
-11. **Restarts `statamic`** if the server's `.env` has `OPCACHE_VALIDATE_TIMESTAMPS=0`, so OPcache drops the old code. If anything in `docker/` or a compose file changed, it runs `docker compose up -d --build` instead.
+10. **Docker, Composer and caches.** `docker compose up -d --build` runs on every deploy. It's cached, so it only takes a few seconds when nothing changed, and an image left stale by an earlier failed deploy still gets rebuilt. Then `vendor` and the Composer cache are given to `www-data`, because fresh Docker volumes start owned by root. Then, as `www-data` inside the `statamic` container: `composer install --no-dev`, `config:clear`, `cache:clear`, `view:clear`, `route:clear`, `optimize`, `stache:warm` and `static:clear`.
+11. **Restarts `statamic`** if the server's `.env` has `OPCACHE_VALIDATE_TIMESTAMPS=0`, so OPcache drops the old code.
 12. **Health check** on `STATAMIC_URL` from the server's `.env`, or on `site_url` in `deploy.ini`. See [Password-protected sites](#password-protected-sites).
 
 ## Password-protected sites
@@ -68,7 +68,7 @@ site_user = client
 site_password = the-password
 ```
 
-or set `DEPLOY_SITE_PASSWORD` instead of `site_password`. The health check then logs in and expects `200`. If the login is rejected, the deploy finishes with "the health check failed".
+or set `DEPLOY_SITE_PASSWORD` instead of `site_password`. Quotes around the values are fine. Put a password in quotes if it contains ` ;` or ` #`: without quotes, either one after a space starts a comment. The health check then logs in and expects `200`. If the login is rejected, the deploy finishes with "the health check failed".
 
 The login is only sent to the site's own host, over http or https, and only after the site asks for it, so a redirect to another host never receives it.
 
