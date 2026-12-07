@@ -437,6 +437,7 @@ if [[ $INSTALL_MODE == repo ]]; then
     REPO_LAYOUT=app
     info "Layout: Statamic app only — cloned into statamic/ (the git repository is statamic/)."
     mv "$CLONE_DIR" statamic
+    chmod 755 statamic   # mktemp -d creates the folder as 700: PHP-FPM (www-data) couldn't read the app
   else
     rm -rf "$CLONE_DIR"
     die "Couldn't find the Statamic app in the repository (no composer.json with statamic/cms at its root or in statamic/)."
@@ -540,9 +541,12 @@ else
     [[ $vite_cfg == vite.config.js ]] || file_replace "statamic/$VITE_DOCKER_FILE" "./vite.config.js" "./$vite_cfg"
     info "statamic/$VITE_DOCKER_FILE added (Docker dev-server settings on top of $vite_cfg)."
   fi
-  if grep -q 'detectTls' "statamic/$vite_cfg"; then
-    warn "statamic/$vite_cfg uses detectTls (Valet/Herd certificates). In Docker set it to false, or Vite"
-    warn "stops with 'Unable to find Valet certificate files'."
+  # detectTls looks for Valet/Herd certificates, which don't exist in Docker (Caddy does TLS),
+  # and Vite then stops with "Unable to find Valet certificate files". It can't be overridden
+  # from vite.config.docker.mjs, so switch it off in the project's config.
+  if grep -qE 'detectTls[[:space:]]*:' "statamic/$vite_cfg" && ! grep -qE 'detectTls[[:space:]]*:[[:space:]]*false[[:space:]]*,?[[:space:]]*$' "statamic/$vite_cfg"; then
+    perl -pi -e 's/(detectTls\s*:\s*)[^,\n]+/${1}false/' "statamic/$vite_cfg"
+    warn "statamic/$vite_cfg: detectTls set to false (Caddy does TLS in Docker). Review it with git diff."
   fi
   VITE_OK=y
 fi
