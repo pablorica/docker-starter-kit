@@ -107,6 +107,25 @@ BACKUP_EXCLUDES = [
     f"./{APP}/public/img", f"./{APP}/public/static", f"./{APP}/public/vendor",
 ]
 
+# The only top-level entries of the project folder that are uploaded: what the server's
+# Docker stack runs. Add more with extra_includes in deploy.ini (e.g. /Caddyfile).
+UPLOAD_ROOT = ["/docker-compose.yml", "/docker-compose.remote.yml", "/docker/", f"/{APP}/"]
+
+# Development-only files inside the app: never uploaded.
+DEV_ONLY = [
+    f"/{APP}/tests/",
+    f"/{APP}/.github/",
+    f"/{APP}/.vscode/",
+    f"/{APP}/.idea/",
+    f"/{APP}/.editorconfig",
+    f"/{APP}/.gitattributes",
+    f"/{APP}/.gitignore",
+    f"/{APP}/.prettierrc*",
+    f"/{APP}/.prettierignore",
+    f"/{APP}/phpunit.xml",
+    f"/{APP}/*.md",                     # README, CHANGELOG... at the app root
+]
+
 CONTROL_PATH = os.path.expanduser("~/.ssh/cm-deploy-%C")
 
 
@@ -141,10 +160,40 @@ def ask(question, default=""):
 
 # --------------------------------------------------------------------------- settings
 
+def unquote(value):
+    """INI values keep quotes literally: 'tm-studio' or "tm-studio" → tm-studio."""
+    v = (value or "").strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+        return v[1:-1]
+    return v
+
+
+def parse_secret(raw):
+    """A password from deploy.ini, read without configparser's comment handling.
+
+    'pa;ss' or "pa;ss"   → the text between the quotes; anything after it (a comment) is ignored
+    pa;ss ; a comment    → unquoted: a ';' or '#' after a space starts a comment
+    So a password with " ;" or " #" in it must be quoted."""
+    v = (raw or "").strip()
+    if v[:1] in ("'", '"'):
+        end = v.find(v[0], 1)
+        if end > 0:
+            return v[1:end]
+    return re.split(r"\s+[;#]", v, maxsplit=1)[0].strip()
+
+def quote_secret(value):
+    """The form save_settings() writes, so parse_secret() reads it back unchanged."""
+    for q in ("'", '"'):
+        if q not in value:
+            return f"{q}{value}{q}"
+    return None   # contains both quote characters: can't be stored
+
+
 class Target:
     """Where we deploy to: one [staging] or [production] section of deploy.ini."""
 
     def __init__(self, env, s):
+        s = {k: unquote(v) for k, v in s.items()}
         self.env = env
         self.host = s.get("host", "").strip()        # host or Host alias from ~/.ssh/config
         self.user = s.get("user", "").strip()        # optional: empty = from ~/.ssh/config
@@ -211,8 +260,8 @@ def resolve_target(args):
     if os.environ.get(PASSWORD_ENV):
         t.password, t.password_from = os.environ[PASSWORD_ENV], f"${PASSWORD_ENV}"
     elif raw_section.get("sudo_password"):
-        t.password, t.password_from = raw_section["sudo_password"], CONFIG_FILE.name
-    t.site_password = os.environ.get(SITE_PASSWORD_ENV) or raw_section.get("site_password", "")
+        t.password, t.password_from = parse_secret(raw_section["sudo_password"]), CONFIG_FILE.name
+    t.site_password = os.environ.get(SITE_PASSWORD_ENV) or parse_secret(raw_section.get("site_password", ""))
     if t.site_user and not t.site_password:
         fail(f"site_user is set in [{env}] but there's no site_password (or ${SITE_PASSWORD_ENV}).")
     if any(s.get(k) for s in (raw[x] for x in raw.sections()) for k in SECRET_KEYS):
@@ -283,10 +332,11 @@ def save_password(t):
         warn(f"{CONFIG_FILE.name} is committed to git, so the password was NOT saved there.\n"
              f"      Run `git rm --cached {CONFIG_FILE.name}` and commit, or use ${PASSWORD_ENV}.")
         return
-    if t.password != t.password.strip() or "\n" in t.password:
-        warn(f"The password starts/ends with spaces, so it can't be stored in {CONFIG_FILE.name}. Use ${PASSWORD_ENV}.")
+    quoted = quote_secret(t.password)
+    if quoted is None or "\n" in t.password:
+        warn(f"This password can't be stored in {CONFIG_FILE.name} (it has both ' and \", or a line break). Use ${PASSWORD_ENV}.")
         return
-    save_settings(t.env, {"sudo_password": t.password})
+    save_settings(t.env, {"sudo_password": quoted})
     protect_config()
     ok(f"Saved in {CONFIG_FILE.name} (mode 600, git-ignored locally via .git/info/exclude)")
 
@@ -320,10 +370,16 @@ export SUDO_ASKPASS="$DEPLOY_ASKPASS"
 """
 
 def remote(t, script, capture=False, check=True):
-    """Run a bash script on the server (fed through stdin, so no quoting issues)."""
+    """Run a bash script on the server (fed through stdin, so no quoting issues).
+
+    The script is wrapped in { ... } </dev/null: bash reads the whole block before running
+    it, and the commands inside get no stdin. Without that, a command that reads stdin
+    (docker compose exec does) swallows the rest of the script, which then silently
+    never runs."""
+    body = "set -euo pipefail\n" + sudo_prelude(t) + script
     result = subprocess.run(
         ssh_cmd(t) + [t.target, "bash", "-s"],
-        input="set -euo pipefail\n" + sudo_prelude(t) + script, text=True,
+        input="{\n" + body + "\n} </dev/null\n", text=True,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.STDOUT if capture else None,
     )
@@ -334,7 +390,7 @@ def remote(t, script, capture=False, check=True):
     return result
 
 def local(cmd, cwd=None, capture=False):
-    return subprocess.run(cmd, cwd=cwd, text=True,
+    return subprocess.run(cmd, cwd=cwd, text=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE if capture else None,
                           stderr=subprocess.PIPE if capture else None)
 
@@ -516,7 +572,7 @@ cd {p} && $D compose ps --status running --services 2>/dev/null | sed 's/^/RUNNI
         fail("COMPOSE_FILE isn't set to docker-compose.yml:docker-compose.remote.yml in the server's .env.\n"
              "  Without it, Docker would start the local setup there (Caddy, no PHP-FPM port for Nginx/Apache).")
     t.opcache = get("OPCACHE")
-    t.server_url = get("URL")
+    t.server_url = expand_env_refs(t, get("URL"))
     if "statamic" in values.get("RUNNING", []):
         ok("statamic container is running")
         compare_php(t)
@@ -524,6 +580,31 @@ cd {p} && $D compose ps --status running --services 2>/dev/null | sed 's/^/RUNNI
         warn("The statamic container isn't running - the deploy will start it.")
     info(f"OPCACHE_VALIDATE_TIMESTAMPS={t.opcache or '(not set)'} → "
          + ("container restarted after deploy" if needs_restart(t) else "no restart needed"))
+
+
+ENV_REF = re.compile(r"\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)")
+
+def expand_env_refs(t, value, depth=0):
+    """Expand ${VAR}, ${VAR:-default} and $VAR the way Docker Compose does, with values from
+    the server's .env (only the variables referenced are read)."""
+    names = {m.group(1) or m.group(3) for m in ENV_REF.finditer(value or "")}
+    if not names or depth > 3:
+        return value
+    p = shlex.quote(t.path)
+    script = "\n".join(
+        f"printf '%s=%s\\n' {shlex.quote(n)} \"$({t.sudo}grep -E '^{n}=' {p}/.env | tail -n1 | cut -d= -f2- || true)\""
+        for n in sorted(names))
+    r = remote(t, script, capture=True, check=False)
+    found = {}
+    for line in (r.stdout or "").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            found[k] = v.strip().strip("'\"")
+
+    def sub(m):
+        name, default = m.group(1) or m.group(3), m.group(2)
+        return found.get(name) or (default if default is not None else "")
+    return expand_env_refs(t, ENV_REF.sub(sub, value), depth + 1)
 
 
 def compare_php(t):
@@ -562,7 +643,7 @@ def build_assets(t):
         if local(["docker", "compose", "up", "-d", "node"], cwd=PROJECT_DIR).returncode != 0:
             fail("Couldn't start the node container.")
     info(t.build_command)
-    if subprocess.run(t.build_command, shell=True, cwd=PROJECT_DIR).returncode != 0:
+    if subprocess.run(t.build_command, shell=True, cwd=PROJECT_DIR, stdin=subprocess.DEVNULL).returncode != 0:
         fail("Asset build failed (see the output above). Nothing was changed on the server.")
     check_build()
 
@@ -596,15 +677,22 @@ def is_openrsync():
     return _OPENRSYNC
 
 def filter_args(t):
-    # rsync uses the first rule that matches: protected paths first (never re-included),
-    # then the includes, then the extra excludes.
+    # rsync uses the first rule that matches:
+    #   1. protected paths (never uploaded, never deleted)
+    #   2. dev-only files inside the app
+    #   3. extra_includes / extra_excludes from deploy.ini
+    #   4. the allowlist: only these top-level entries are uploaded, everything else
+    #      at the top (docs, templates, deploy.py, README...) stays on your computer
     args = []
-    for pattern in PROTECTED_PATHS:
+    for pattern in PROTECTED_PATHS + DEV_ONLY:
         args += ["--exclude", pattern]
     for pattern in t.extra_includes:
         args += ["--include", pattern]
     for pattern in t.extra_excludes:
         args += ["--exclude", pattern]
+    for pattern in UPLOAD_ROOT:
+        args += ["--include", pattern]
+    args += ["--exclude", "/*"]
     return args
 
 def upload(t):

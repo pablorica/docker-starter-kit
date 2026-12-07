@@ -5,6 +5,10 @@
 # When this file holds a password (sudo_password or site_password), deploy.py sets it
 # to mode 600 and ignores it in .git/info/exclude, and warns if it's committed to git.
 # Alternatives: export DEPLOY_SUDO_PASSWORD / DEPLOY_SITE_PASSWORD.
+#
+# Passwords: put them in quotes if they contain " ;" or " #" (after a space, those
+# start a comment). Quotes are always fine: 'secret' and "secret" both mean secret.
+# Keep comments on their own lines, like below.
 
 [staging]
 # SSH host or a Host alias from ~/.ssh/config
@@ -12,22 +16,43 @@ host = my-staging-server
 # Project folder on the server: the one with docker-compose.yml, .env and statamic/
 path = /data/webs/tm-studio
 
-# Optional (empty = from ~/.ssh/config, or the default shown):
+# --- Optional settings (uncomment the ones you need) ---
+
+# SSH user, port and key. Empty = from ~/.ssh/config
 # user =
 # port =
 # ssh_key =
-# site_url =                    ; health check URL. Default: STATAMIC_URL in the server's .env
-# owner = www-data:www-data     ; use 33:33 if the server has no www-data user (e.g. RHEL)
-# site_user =                   ; password-protected site: HTTP basic auth for the health check
-# site_password =               ; (or $DEPLOY_SITE_PASSWORD)
-# sudo_password =             ; asked when needed if empty (and $DEPLOY_SUDO_PASSWORD isn't set)
-# upload_dir = ~/deploy-cache/tm-studio-staging   ; upload copy on the server (that's the default)
+
+# Password-protected site: HTTP basic auth login for the health check
+# (or set $DEPLOY_SITE_PASSWORD instead of site_password)
+# site_user =
+# site_password =
+
+# Health check URL. Default: STATAMIC_URL in the server's .env
+# site_url =
+
+# sudo password on the server. Asked when needed if empty (and $DEPLOY_SUDO_PASSWORD isn't set)
+# sudo_password =
+
+# Owner of the files on the server. Use 33:33 if the server has no www-data user (e.g. RHEL)
+# owner = www-data:www-data
+
+# Upload copy on the server (this is the default)
+# upload_dir = ~/deploy-cache/tm-studio-staging
+
+# Backups on the server
 # backup_dir = ~/deploy-backups
 # keep_backups = 5
+
+# Asset build, run locally in the project folder
 # build_command = docker compose exec -T node npm run build
+
+# Only docker-compose.yml, docker-compose.remote.yml, docker/ and statamic/ are uploaded.
+# extra_includes adds other top-level files; extra_excludes leaves more out.
+# extra_includes =
+#     /Caddyfile
 # extra_excludes =
 #     /statamic/public/some-folder/
-# extra_includes =
 
 [production]
 host = my-production-server
