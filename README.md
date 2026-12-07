@@ -2,7 +2,7 @@
 A clean starter application you can copy/paste and reuse for Docker projects. its ready for Wordpress and Laravel
 
 
-[![version](https://img.shields.io/badge/version-0.8.0-blue.svg)](https://semver.org)
+[![version](https://img.shields.io/badge/version-0.8.1-blue.svg)](https://semver.org)
 
 
 ## Staging Server
@@ -109,6 +109,9 @@ Template files used by the script:
 | `nginx.statamic.staging` / `apache.statamic.staging` | `nginx.conf.staging` / `apache.conf.staging` |
 | `statamic/vite.config.docker.mjs` | `statamic/vite.config.docker.mjs` |
 | `statamic/env.example` | `statamic/.env`, only for repositories without their own `.env.example` |
+| `deploy_statamic.py` | `deploy.py` |
+| `deploy.ini.example` | `deploy.ini.example` |
+| `docs/DEPLOY_STATAMIC.md` | `docs/DEPLOY.md` |
 
 Statamic notes: [STATAMIC.md](docs/STATAMIC.md)
 
@@ -257,6 +260,23 @@ mysqldump -u root -proot default | gzip > wp-codigo-ltv.sql.gz
 ---
 
 ## Deployment
+
+### Statamic (deploy.py)
+
+Every Statamic project created with `new-statamic.sh` has `deploy.py`, which uploads your local changes to the staging or production server. Full guide: [DEPLOY_STATAMIC.md](docs/DEPLOY_STATAMIC.md) (copied into projects as `docs/DEPLOY.md`).
+
+```bash
+cd ~/Dockers/<project>
+python3 deploy.py --dry-run                     # checks + list of changes, the live site isn't touched
+python3 deploy.py --env staging                 # deploy (asks for the SSH host and server folder the first time)
+python3 deploy.py --env production --rollback   # restore the latest backup
+```
+
+It builds the assets locally, shows the changes and asks before copying them, backs up the live code first, and never touches server data (`.env` files, content, users, uploads, caches).
+
+### Staging password (optional)
+
+The staging configs (`nginx.conf.staging`, `apache.conf.staging`, `nginx.statamic.staging`, `apache.statamic.staging`) have a commented-out HTTP basic auth block, with the commands to create the password file. For Statamic projects, also add `site_user` and `site_password` to `deploy.ini`, so the deploy health check can log in.
 
 ### Production
 

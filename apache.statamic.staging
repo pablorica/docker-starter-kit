@@ -34,6 +34,23 @@
         Require all granted
     </Directory>
 
+    # ── Basic auth (optional) ───────────────────────────────────────────────────
+    ## sudo mkdir -p /etc/apache2/htpasswd
+    ## sudo htpasswd -c /etc/apache2/htpasswd/__PROJECT__ <user>
+    ## sudo chown root:www-data /etc/apache2/htpasswd/__PROJECT__
+    ## sudo chmod 640 /etc/apache2/htpasswd/__PROJECT__
+    ## Uncomment both blocks. /.well-known/ stays open, so certbot renewals keep working.
+    ## Modules: auth_basic and authn_file (enabled by default on Debian/Ubuntu).
+    #<Location "/">
+    #    AuthType Basic
+    #    AuthName "Restricted"
+    #    AuthUserFile /etc/apache2/htpasswd/__PROJECT__
+    #    Require valid-user
+    #</Location>
+    #<Location "/.well-known/">
+    #    Require all granted
+    #</Location>
+
     # Hidden files and folders (.git, .env…) → 404, except .well-known (Let's Encrypt)
     RewriteEngine On
     RewriteRule "(^|/)\.(?!well-known/)" - [R=404,L]

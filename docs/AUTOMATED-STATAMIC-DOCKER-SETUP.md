@@ -316,6 +316,8 @@ Both configs:
 
 The Nginx config has a commented `try_files` line for Statamic's **full** static caching (`STATAMIC_STATIC_CACHING_STRATEGY=full`).
 
+Both have an optional **basic auth** block (commented out), to put staging behind a password. The comments show how to create the password file (`/etc/nginx/htpasswd/<project>` or `/etc/apache2/htpasswd/<project>`). The Apache block keeps `/.well-known/` open, so certbot renewals keep working. If you enable it, add `site_user` and `site_password` to `deploy.ini` so the deploy health check can log in (see `docs/DEPLOY.md`).
+
 > **WordPress's `apache.conf.staging` doesn't work for Statamic.** It uses `ProxyPass` to an HTTP container, and the Statamic container speaks FastCGI. Use `apache.statamic.staging`.
 
 ### Installing it on the server

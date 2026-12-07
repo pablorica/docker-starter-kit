@@ -26,6 +26,25 @@
     ProxyPreserveHost On
     ProxyRequests Off
 
+    # ── Basic auth (optional) ───────────────────────────────────────────────────
+    ## sudo mkdir -p /etc/apache2/htpasswd
+    ## sudo htpasswd -c /etc/apache2/htpasswd/__PROJECT__ <user>
+    ## sudo chown root:www-data /etc/apache2/htpasswd/__PROJECT__
+    ## sudo chmod 640 /etc/apache2/htpasswd/__PROJECT__
+    ## Uncomment both blocks. /.well-known/ stays open, so certbot renewals keep working.
+    ## Keep them here, BEFORE the /pma/ block: the last matching <Location> wins,
+    ## so /pma/ keeps its own password (.htpasswd-pma).
+    ## Modules: auth_basic and authn_file (enabled by default on Debian/Ubuntu).
+    #<Location "/">
+    #    AuthType Basic
+    #    AuthName "Restricted"
+    #    AuthUserFile /etc/apache2/htpasswd/__PROJECT__
+    #    Require valid-user
+    #</Location>
+    #<Location "/.well-known/">
+    #    Require all granted
+    #</Location>
+
     # ── Block the WordPress logs folder and hidden files ─────────────────────────
     # debug.log / error.log live in the web root (mapped from ./logs).
     # 404 instead of 403 so it doesn't reveal that they exist (same as nginx.conf.staging).

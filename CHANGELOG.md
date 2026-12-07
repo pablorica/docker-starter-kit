@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ---
 
+## [0.8.1] - 2026-12-07
+
+### Added
+
+- `deploy_statamic.py`: deploys a Statamic project from `~/Dockers/<project>` to a staging or production server that runs the same Docker setup.
+  - Checks that everything is committed, builds the assets in the local `node` container, and uploads the code to a copy on the server (the live site isn't touched yet).
+  - Shows the changes to the live folder and asks for confirmation, backs up the live code (keeping the last 5), then copies the changes in with `sudo rsync`.
+  - Sets the owner (`www-data`) and permissions, runs `composer install --no-dev`, clears and rebuilds the Laravel/Statamic caches, and restarts or rebuilds the `statamic` container when needed. Then it checks the site responds (with HTTP basic auth if the site uses it).
+  - Never uploads or deletes server data: `.env` files, `content/`, `users/`, `storage/`, uploaded assets, the Glide and static caches, and `vendor/`.
+  - Options: `--dry-run`, `--rollback`, `--list-backups`, `--glide`, `--warm`, `--search`, `--delete`, `--restart`, `--skip-build` and more.
+  - The sudo password comes from `DEPLOY_SUDO_PASSWORD`, `deploy.ini` or a prompt, and never appears in a command line or a file on the server.
+- `deploy.ini.example`: every `deploy.py` setting, per environment.
+- `docs/DEPLOY_STATAMIC.md`: guide for `deploy.py` (usage, the sudo password, what it does, password-protected sites, what is never uploaded, server requirements, rollback).
+- `new-statamic.sh`: copies the deployment files into new projects: `deploy_statamic.py` → `deploy.py`, `deploy.ini.example` → `deploy.ini.example`, `docs/DEPLOY_STATAMIC.md` → `docs/DEPLOY.md`. They're optional, like the docs: a warning if one is missing from the template.
+- Optional HTTP basic auth (commented out) in `nginx.conf.staging`, `nginx.statamic.staging`, `apache.conf.staging` and `apache.statamic.staging`, with the commands to create the password file. The Apache versions keep `/.well-known/` open for certbot, and in `apache.conf.staging` phpMyAdmin keeps its own password (`.htpasswd-pma`).
+- `docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md`: new "Deploying with deploy.py" section (what it does, what it never touches, what the server needs before the first deploy), the deployment files in the template table and manual copy steps, and a note about the basic-auth option.
+
+### Changed
+
+- `nginx.conf.staging` and `nginx.statamic.staging`: no `listen 80` in the site block. Certbot manages the port-80 redirect block, and with both blocks on port 80 for the same name Nginx ignores the second one, so the site (and its password) could be served over plain HTTP.
+- `docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md`: the server "Deploying" commands now point to `deploy.py`, and are kept as the manual fallback.
+
 ## [0.8.0] - 2026-12-07
 
 ### Added
@@ -52,6 +74,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - The WordPress `apache.conf.staging` can't serve Statamic (it uses `ProxyPass` to an HTTP container), replaced by `apache.statamic.staging`.
 - `new-statamic.sh`: an app-only repository was cloned into a folder with `700` permissions; `make:user --password` failed on older Statamic (it now asks interactively); the CP login was shown in the summary even when no user was created.
 - `gitignore.statamic.example`: files inside excluded folders (`content/globals/collections_settings.yaml`, `public/assets/marker.png`) and favicons listed before `statamic/public/*` were still ignored.
+- `README.md`: the WordPress script link pointed to `docs/README-new-wp-sage.md`, renamed to `docs/AUTOMATED-SAGE-DOCKER-SETUP.md` in 0.6.5.
 
 ### Removed
 
