@@ -519,10 +519,29 @@ cd {p} && $D compose ps --status running --services 2>/dev/null | sed 's/^/RUNNI
     t.server_url = get("URL")
     if "statamic" in values.get("RUNNING", []):
         ok("statamic container is running")
+        compare_php(t)
     else:
         warn("The statamic container isn't running - the deploy will start it.")
     info(f"OPCACHE_VALIDATE_TIMESTAMPS={t.opcache or '(not set)'} → "
          + ("container restarted after deploy" if needs_restart(t) else "no restart needed"))
+
+
+def compare_php(t):
+    """composer.lock is resolved for the local PHP: warn if the server runs another version."""
+    php = "php -r 'echo PHP_VERSION;'"
+    loc = local(["docker", "compose", "exec", "-T", "statamic", "sh", "-c", php], cwd=PROJECT_DIR, capture=True)
+    rem = remote(t, f"cd {shlex.quote(t.path)} && {t.docker} compose exec -T statamic {php}",
+                 capture=True, check=False)
+    lv, rv = (loc.stdout or "").strip(), (rem.stdout or "").strip().splitlines()[-1:] or [""]
+    rv = rv[0]
+    if loc.returncode != 0 or not re.match(r"^\d+\.\d+", lv) or not re.match(r"^\d+\.\d+", rv):
+        info("PHP versions: couldn't compare (is the local statamic container running?)")
+        return
+    if lv.split(".")[:2] == rv.split(".")[:2]:
+        ok(f"PHP {rv} on the server, {lv} locally")
+    else:
+        warn(f"PHP {rv} on the server but {lv} locally. composer.lock may not install on the server.\n"
+             "      If docker/php/Dockerfile changed, this deploy rebuilds the server's image.")
 
 
 def needs_restart(t):
@@ -678,8 +697,12 @@ def post_deploy(t, meta, opts, rebuild):
     run = f"{D} compose exec -T -u www-data statamic"   # same user as PHP-FPM, so new cache files stay writable
 
     lines = [f"cd {p}"]
-    # Docker: rebuild when docker/ or a compose file changed, otherwise just make sure it runs
-    lines.append(f"{D} compose up -d --build" if rebuild else f"{D} compose up -d statamic")
+    # Docker: always --build. With nothing changed it's cached (a few seconds) and the container
+    # isn't recreated; and an image left stale by an earlier failed deploy still gets rebuilt.
+    lines.append(f"{D} compose up -d --build")
+    # Fresh Docker volumes start owned by root: hand vendor and the Composer cache to www-data
+    lines.append(f"{D} compose exec -T -u root statamic sh -c "
+                 + shlex.quote("mkdir -p vendor /tmp/composer && chown -R www-data:www-data vendor /tmp/composer"))
     # Owner and permissions (only what differs, so it stays quick with many uploads).
     # .env files keep their own owner and mode.
     lines += [
