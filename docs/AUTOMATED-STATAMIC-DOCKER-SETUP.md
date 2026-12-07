@@ -53,7 +53,7 @@ You also need the template project at `~/Dockers/default` with these files:
 | `docker_statamic/` | `docker/` (PHP and Node Dockerfiles) |
 | `statamic/vite.config.docker.mjs` | `statamic/vite.config.docker.mjs` |
 | `statamic/env.example` | `statamic/.env`, only for a repository without its own `.env.example` |
-| `docs/STATAMIC.md`, `docs/statamic-replace-email-in-content.md`, `AUTOMATED-STATAMIC-DOCKER-SETUP.md` | `docs/` (optional: a warning if missing) |
+| `docs/STATAMIC.md`, `docs/statamic-replace-email-in-content.md`, `docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md` | `docs/` (optional: a warning if missing) |
 
 For new projects pushed to GitHub, you need an **empty** GitHub repository and GitHub access through SSH keys or the `gh` CLI.
 
@@ -451,7 +451,7 @@ cp ../default/apache.statamic.staging apache.conf.staging
 cp -R ../default/docker_statamic docker
 mkdir -p docs
 cp ../default/docs/STATAMIC.md ../default/docs/statamic-replace-email-in-content.md docs/
-cp ../default/AUTOMATED-STATAMIC-DOCKER-SETUP.md docs/
+cp ../default/docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md docs/
 ```
 
 #### Create and edit the `.env` file

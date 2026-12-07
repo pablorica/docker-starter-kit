@@ -65,7 +65,52 @@ https://default.codigo.co.uk/uploads.tar.gz
 
 ### Automated script to scaffold a new local WordPress + Sage project on Docker
 
-[New WordPress + Sage project on Docker](docs/README-new-wp-sage.md)
+[New WordPress + Sage project on Docker](docs/AUTOMATED-SAGE-DOCKER-SETUP.md)
+
+```bash
+cp ~/Dockers/default/new-wp-sage.sh ~/Dockers/ && chmod +x ~/Dockers/new-wp-sage.sh
+cd ~/Dockers && ./new-wp-sage.sh
+```
+
+
+### Automated script to create a local Statamic project on Docker
+
+[New Statamic project on Docker](docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md)
+
+`new-statamic.sh` sets up a Statamic site on Docker (PHP-FPM, Caddy with local HTTPS, Node/Vite) in one of two modes:
+
+- **new**: a fresh Statamic site, optionally with the [Peak](https://statamic.com/starter-kits/studio1902/peak) starter kit.
+- **repo**: an existing project cloned from git. Our Docker files are used, and the repository's own versions are left for you to compare.
+
+```bash
+cp ~/Dockers/default/new-statamic.sh ~/Dockers/ && chmod +x ~/Dockers/new-statamic.sh
+cd ~/Dockers && ./new-statamic.sh
+
+# Existing site: use the live server's PHP version
+PHP_VERSION=8.3 ./new-statamic.sh
+```
+
+At the end the site is at `https://<slug>.localhost:<port>/` and the Control Panel at `/cp`. Start the Vite dev server with:
+
+```bash
+cd ~/Dockers/<slug>
+docker compose exec node npx vite --config vite.config.docker.mjs
+```
+
+Template files used by the script:
+
+| File | Becomes (in the project) |
+|---|---|
+| `env.statamic.example` | `.env` (the only file with the stack and `APP_*` settings) |
+| `docker-compose.statamic.example.yml` / `docker-compose.statamic.remote.yml` | `docker-compose.yml` / `docker-compose.remote.yml` |
+| `Caddyfile.statamic.example` | `Caddyfile` |
+| `docker_statamic/` | `docker/` (PHP and Node Dockerfiles) |
+| `gitignore.statamic.example` | `.gitignore` |
+| `nginx.statamic.staging` / `apache.statamic.staging` | `nginx.conf.staging` / `apache.conf.staging` |
+| `statamic/vite.config.docker.mjs` | `statamic/vite.config.docker.mjs` |
+| `statamic/env.example` | `statamic/.env`, only for repositories without their own `.env.example` |
+
+Statamic notes: [STATAMIC.md](docs/STATAMIC.md)
 
 
 ### Docker Installation

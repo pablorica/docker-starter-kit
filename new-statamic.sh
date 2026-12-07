@@ -52,7 +52,7 @@ TEMPLATE_FILES=(
 OPTIONAL_FILES=(
   "docs/STATAMIC.md:docs/STATAMIC.md"
   "docs/statamic-replace-email-in-content.md:docs/statamic-replace-email-in-content.md"
-  "AUTOMATED-STATAMIC-DOCKER-SETUP.md:docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md"
+  "docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md:docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md"
 )
 # Vite dev-server settings for Docker: template path, and the file name inside the app
 # (copied into the project's statamic/, never overwrites)

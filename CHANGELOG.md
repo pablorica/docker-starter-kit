@@ -12,7 +12,50 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
- - Statamic installation script
+- `new-statamic.sh`: interactive script that creates a local Statamic project on Docker from the `default` template, in two modes:
+  - **new**: a fresh Statamic site (`statamic/statamic`, latest stable), optionally with the Peak starter kit (`studio1902/statamic-peak`), answering Peak's questions yourself or with its defaults.
+  - **repo**: an existing project cloned from git. It detects the layout: the whole project (Docker files + `statamic/`), where the repository becomes the project folder, or only the Statamic app, which goes into `statamic/`. Our Docker files are kept, and the script lists the repository's own versions to compare (`git diff -- <file>`, `git checkout -- <file>` to keep theirs).
+  - Asks for project slug, site name, ports, PHP version, staging domain and server folder, Peak, Control Panel user, GitHub repository, and whether to open the browser and start Vite at the end.
+  - Suggests the next free HTTPS port across all WordPress and Statamic projects in `~/Dockers` (Node = HTTPS − 3200), and warns if a port is busy or already set in another project's `.env`.
+  - Creates the mkcert certificate, copies the template files, writes `.env`, builds and starts the stack, installs Composer and npm dependencies, runs a production build, creates a super user and checks that `/` and `/cp` respond (using mkcert's root certificate).
+  - New sites: optionally pushes to an empty GitHub repository, stopping to ask if `.env`, `statamic/.env` or `certs/local-key.pem` isn't ignored.
+  - Every question can be answered in advance with an environment variable (e.g. `PROJECT=foo PHP_VERSION=8.3 ./new-statamic.sh`). The script stops with an error, instead of looping, when a required answer is missing and input is closed.
+- `new-statamic.sh`: if an existing `composer.lock` doesn't allow the container's PHP version, it offers to rebuild the `statamic` container with another PHP version (recommended: the live server's), update only the blocking packages, or stop.
+- `new-statamic.sh`: warns when a cloned repository has no `public/index.php` ("File not found.") or no `content/` / `users/` (every URL returns 404), and explains how to copy them from the server.
+- `docs/AUTOMATED-STATAMIC-DOCKER-SETUP.md`: runbook for the script, with the same structure as the WordPress one: requirements, questions, new site vs existing repository, PHP version, content that isn't in git, how the stack fits together, Vite dev server, staging server, manual installation, useful commands, stopping the script and cleaning up (containers, volumes, images, ports), troubleshooting and security notes.
+- `Caddyfile.statamic.example`: local HTTPS with the mkcert certificate, `php_fastcgi` to the `statamic` container, and the Vite dev server (assets and the HMR websocket on `/_vite/ws`) proxied over the same HTTPS origin.
+- `statamic/vite.config.docker.mjs`: loads the project's own `vite.config.js` and only adds the Docker dev-server settings (`origin`, host, port, HMR), so the project config stays untouched. Works with Vite 8.1+ (`server.ws`) and older Vite (`server.hmr`). Run it with `docker compose exec node npx vite --config vite.config.docker.mjs`.
+- `nginx.statamic.staging` and `apache.statamic.staging`: staging templates (`__PROJECT__`, `__DOMAIN__`, `__SERVER_DIR__`, `__FPM_PORT__`) for the Statamic container, which speaks FastCGI. Both block hidden files with a 404 (except `.well-known`) and allow 50 MB uploads. Nginx has a commented line for Statamic's full static caching.
+- `gitignore.statamic.example`: root `.gitignore` for Statamic projects (tracks the Docker files, lock files, `public/index.php` and `.htaccess`, favicons and logos; ignores secrets, certificates, content, users and uploads).
+- `env.statamic.example`: `COMPOSE_PROJECT_NAME`, `PHP_VERSION` and `VITE_USE_POLLING`.
+
+### Changed
+
+- `APP_NAME`, `APP_ENV`, `APP_DEBUG` and `APP_URL` now live only in the root `.env` (`APP_NAME`, `APP_ENV`, `STATAMIC_DEBUG`, `STATAMIC_URL`). `docker-compose.yml` passes them to the containers, and the script comments them out in `statamic/.env`, so there's one place to change them.
+- `docker_statamic/php/Dockerfile`: the PHP version comes from `PHP_VERSION` (build arg, default `8.4`) instead of being fixed at 8.4.
+- `docker-compose.statamic.example.yml`: `PHP_VERSION` build arg; `node` gets `APP_URL`, `NODE_PORT`, `VITE_USE_POLLING` and `PUPPETEER_SKIP_DOWNLOAD`; `OPCACHE_VALIDATE_TIMESTAMPS` defaults to `1`; defaults for the container names; the `Caddyfile` mount uses the long bind syntax, so Docker refuses to start if the file is missing instead of creating an empty folder.
+- `docker-compose.statamic.remote.yml`: `restart: unless-stopped` for `statamic`.
+- `env.statamic.example`: comments for each setting; Caddy's `LOG_LEVEL` is `info`.
+- `statamic/env.example`: now only the fallback `statamic/.env` for repositories without their own `.env.example`. Laravel 11+ variable names (`CACHE_STORE`, `BROADCAST_CONNECTION`), and no `APP_*` values.
+- `docs/STATAMIC.md`: the old "Install Statamic in Docker" section is replaced by a link to the runbook and the day-to-day Docker commands.
+- The local certificate only covers `<slug>.localhost` (Statamic has no phpMyAdmin).
+
+### Fixed
+
+- `docker-compose.statamic.example.yml`: the `node` service had both `image:` and `build:`, so `docker compose pull` replaced the custom Node image and `docker/node/Dockerfile` was never used.
+- Vite "Cannot read properties of undefined (reading 'startsWith')": the `node` container had no `APP_URL`.
+- Vite "Unable to find Valet certificate files": the script sets `detectTls: false` in the project's `vite.config.js` (Caddy does TLS in Docker).
+- `npm install` hanging while Puppeteer downloaded Chrome in the Alpine container (no ARM build). Puppeteer and Browsershot are only needed for Peak's social images.
+- `statamic/env.example`: `APP_KEY=************` isn't a valid key and made Laravel fail; it's now empty and generated by `php artisan key:generate`.
+- `env.statamic.example`: removed `LOG_CHANNEL`, `CACHE_DRIVER`, `FILESYSTEM_DISK`, `QUEUE_CONNECTION` and `SESSION_*`, which were never passed to a container. An empty `OPCACHE_VALIDATE_TIMESTAMPS` turned the PHP file check off.
+- Nginx staging config: missing images returned 404 instead of reaching Statamic, so Glide never generated new resized images (`/img/…`).
+- The WordPress `apache.conf.staging` can't serve Statamic (it uses `ProxyPass` to an HTTP container), replaced by `apache.statamic.staging`.
+- `new-statamic.sh`: an app-only repository was cloned into a folder with `700` permissions; `make:user --password` failed on older Statamic (it now asks interactively); the CP login was shown in the summary even when no user was created.
+- `gitignore.statamic.example`: files inside excluded folders (`content/globals/collections_settings.yaml`, `public/assets/marker.png`) and favicons listed before `statamic/public/*` were still ignored.
+
+### Removed
+
+- `nginx.statamic.example`, replaced by `nginx.statamic.staging`.
 
 ## [0.7.2] - 2026-12-03
 
