@@ -414,6 +414,9 @@ done
 # 5. Existing repository: clone it without overwriting our Docker files
 # ---------------------------------------------------------------------------
 REPO_LAYOUT=''
+MISSING_INDEX=n
+MISSING_CONTENT=n
+USER_CREATED=n
 if [[ $INSTALL_MODE == repo ]]; then
   step "Cloning $STATAMIC_REPO"
   CLONE_DIR=$(mktemp -d "$DOCKERS_DIR/.$PROJECT-clone.XXXXXX")
@@ -441,6 +444,24 @@ if [[ $INSTALL_MODE == repo ]]; then
   else
     rm -rf "$CLONE_DIR"
     die "Couldn't find the Statamic app in the repository (no composer.json with statamic/cms at its root or in statamic/)."
+  fi
+
+  # The front controller every request goes through. Some repositories don't track it.
+  if [[ ! -f statamic/public/index.php ]]; then
+    warn "statamic/public/index.php is NOT in the repository, so every page will say \"File not found\"."
+    warn "Copy it from the live/staging server (statamic/public/index.php), then reload the page."
+    warn "Check why it's missing: cd statamic && git check-ignore -v public/index.php"
+    MISSING_INDEX=y
+  fi
+
+  # Content and users are often kept out of git (they live on the server)
+  missing_data=''
+  [[ -d statamic/content ]] || missing_data+=' content/'
+  [[ -d statamic/users ]] || missing_data+=' users/'
+  if [[ -n $missing_data ]]; then
+    warn "The repository has no statamic/{${missing_data# }} (probably in its .gitignore), so the site has no pages yet:"
+    warn "every URL returns 404. Copy them from the server: see 'Content that isn't in git' in the runbook."
+    MISSING_CONTENT=y
   fi
 
   # statamic/.env: never in git. Start from the repo's .env.example, or our fallback.
@@ -572,10 +593,18 @@ if [[ $CREATE_USER == y ]]; then
   if [[ $INSTALL_MODE == repo ]] && compgen -G "statamic/users/*.yaml" >/dev/null; then
     info "The repository already has CP users (statamic/users/) — skipped. Use one of those, or run:"
     info "  docker compose exec -u www-data statamic php please make:user"
-  elif php_run php please make:user "$CP_EMAIL" --super --password="$CP_PASSWORD" --name="$CP_NAME"; then
-    info "Super user $CP_EMAIL created."
+  elif php_run php please make:user --help 2>/dev/null | grep -q -- '--password'; then
+    if php_run php please make:user "$CP_EMAIL" --super --password="$CP_PASSWORD" --name="$CP_NAME"; then
+      info "Super user $CP_EMAIL created."; USER_CREATED=y
+    else
+      warn "Couldn't create the user. Run: docker compose exec -u www-data statamic php please make:user"
+    fi
+  elif [[ -t 0 && -t 1 ]]; then
+    # Older Statamic: make:user has no --password option, so answer its questions
+    info "This Statamic version asks for the user's details itself. Use: $CP_EMAIL / the password above, super user: yes."
+    if php_tty php please make:user; then USER_CREATED=asked; else warn "Couldn't create the user. Run: docker compose exec -u www-data statamic php please make:user"; fi
   else
-    warn "Couldn't create the user. Run: docker compose exec -u www-data statamic php please make:user"
+    warn "This Statamic version can't create a user without questions. Run: docker compose exec -u www-data statamic php please make:user"
   fi
 fi
 
@@ -664,7 +693,11 @@ home=$(check_page "$SITE_URL/")
 cp_code=$(check_page "$SITE_URL/cp")
 if [[ $home =~ ^[23] ]]; then info "Home page      $home  ok"; else warn "Home page returned $home"; fi
 if [[ $cp_code =~ ^[23] ]]; then info "Control Panel  $cp_code  ok"; else warn "Control Panel returned $cp_code"; fi
-if [[ ! $home =~ ^[23] || ! $cp_code =~ ^[23] ]]; then
+if [[ $MISSING_INDEX == y && ! -f statamic/public/index.php ]]; then
+  warn "statamic/public/index.php is still missing: copy it from the server (see the warning above)."
+elif [[ $MISSING_CONTENT == y && $home == 404 ]]; then
+  warn "404 is expected: the repository has no content. Copy statamic/content (and users) from the server."
+elif [[ ! $home =~ ^[23] || ! $cp_code =~ ^[23] ]]; then
   warn "Look at: docker compose logs statamic caddy  ·  statamic/storage/logs/laravel.log"
   warn "For a full error page set STATAMIC_DEBUG=true in .env, then: docker compose up -d statamic"
 fi
@@ -682,7 +715,8 @@ cat <<EOF
     Control Panel $SITE_URL/cp
     Folder        $PROJECT_DIR
 EOF
-if [[ $CREATE_USER == y ]]; then info "CP user       $CP_EMAIL / $CP_PASSWORD"; fi
+if [[ $USER_CREATED == y ]]; then info "CP user       $CP_EMAIL / $CP_PASSWORD"
+elif [[ $USER_CREATED == asked ]]; then info "CP user       the one you just created"; fi
 
 if [[ $OPEN_BROWSER == y ]]; then
   if command -v open >/dev/null; then open "$SITE_URL/"; open "$SITE_URL/cp"

@@ -160,6 +160,36 @@ At the end it lists what to review:
 
 `git diff -- docker-compose.yml` shows exactly what our version changes compared to the repository's. Keep whichever is better for each file and commit the result. For an app-only repository, the script lists any Docker or server files inside `statamic/` for you to compare by hand.
 
+### Content that isn't in git
+
+Many projects keep the site's data out of the repository. Statamic stores it as files, and editors change it on the server through the CP. Check the repository's `.gitignore` for lines like:
+
+```gitignore
+statamic/content     # entries, pages, globals, navigation…
+statamic/users       # CP users
+statamic/public/*    # index.php, .htaccess, uploaded assets (images…)
+```
+
+When those are ignored, a fresh clone has no pages (**every URL is a 404**), no CP users, and possibly no `public/index.php` (**"File not found."**). The script warns about all three. Copy them from the server (adjust the user, host and path):
+
+```bash
+cd ~/Dockers/<project>
+SERVER=user@staging-server
+DIR=/data/webs/<project>/statamic
+
+rsync -avz "$SERVER:$DIR/content/"       statamic/content/
+rsync -avz "$SERVER:$DIR/users/"         statamic/users/          # or create your own: php please make:user
+rsync -avz --exclude build/ "$SERVER:$DIR/public/" statamic/public/  # index.php, .htaccess, assets
+rsync -avz "$SERVER:$DIR/storage/forms/" statamic/storage/forms/  # optional: form submissions
+
+docker compose exec -u www-data statamic php please stache:clear
+docker compose exec -u www-data statamic php please static:clear
+```
+
+`--exclude build/` keeps your local build, which matches your local code. Run the same commands again whenever you want fresh content from the server.
+
+> If a missing page shows a **500 error** instead of the 404 template, the 404 page (or the layout) uses entry variables that don't exist there. For example, `{{ collection:handle }}` with no entry makes Antlers look for a collection tag. Wrap it in `{{ if collection }} … {{ /if }}`.
+
 ### PHP version
 
 An existing project's `composer.lock` was resolved for the PHP version it was built with. Some locked packages don't allow newer PHP (e.g. `nette/utils` v4.0.4 requires PHP below 8.4), and Composer then stops with *"your php version (8.4.x) does not satisfy that requirement"*.
@@ -666,6 +696,9 @@ You can reuse the same slug and ports. Pre-answer what you already know, so the 
 | "… already exists and isn't empty" after a failed run | Remove the half-made project, containers and volumes first. See [Stopping the script and starting again](#stopping-the-script-and-starting-again). |
 | "Port … looks busy" with the ports of an earlier attempt | That attempt's containers are still running. See [Stopping the script and starting again](#stopping-the-script-and-starting-again). |
 | Browser shows a certificate warning | Run `mkcert -install` once, then restart the browser. |
+| Every URL returns 404 (the 404 template, or a 500 from it) | The repository has no `content/`. See [Content that isn't in git](#content-that-isnt-in-git). |
+| Every page shows only *"File not found."* | PHP-FPM can't find `public/index.php`. Check `ls statamic/public/index.php`. Some repositories don't track it (check `git check-ignore -v public/index.php` in the app). Copy it from the live/staging server, then reload. |
+| *"The \"--password\" option does not exist"* in `laravel.log` | Older Statamic's `make:user` has no `--password`. The script then runs `make:user` interactively. To do it by hand: `docker compose exec -u www-data statamic php please make:user`. |
 | `502` from Caddy | `statamic` isn't running: `docker compose ps`, `docker compose logs statamic`. |
 | `500` error page | `statamic/storage/logs/laravel.log`. For the full error in the browser, set `STATAMIC_DEBUG=true` in the **root** `.env`, then `docker compose up -d statamic`. |
 | "Vite manifest not found" | No build yet: `docker compose exec node npm run build`. |
