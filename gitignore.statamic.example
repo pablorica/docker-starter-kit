@@ -131,7 +131,7 @@ public/1n7h0.php
 # -------------------------
 
 # Ignore vite config files
-vite.config.js
+#vite.config.js
 
 
 # Ignore Statamic Backup
