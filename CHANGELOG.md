@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ---
 
+## [0.8.2] - 2026-12-09
+
+### Added
+
+ - `deploy_wordpress.py` builds locally and deploys only compiled and runtime files to staging or production, with a backup, rollback, optional media and database push, and a health check. Documented in `docs/DEPLOY_WORDPRESS.md`, with `deploy_wordpress.ini.example`.
+
+
 ## [0.8.1] - 2026-12-07
 
 ### Added
@@ -19,7 +26,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   - Never uploads or deletes server data: `.env` files, `content/`, `users/`, `storage/`, uploaded assets, the Glide and static caches, and `vendor/`.
   - Options: `--dry-run`, `--rollback`, `--list-backups`, `--glide`, `--warm`, `--search`, `--delete`, `--restart`, `--skip-build` and more.
   - The sudo password comes from `DEPLOY_SUDO_PASSWORD`, `deploy.ini` or a prompt, and never appears in a command line or a file on the server.
-- `deploy.ini.example`: every `deploy.py` setting, per environment.
+- `deploy_statamic.ini.example`: every `deploy.py` setting, per environment.
 - `docs/DEPLOY_STATAMIC.md`: guide for `deploy.py` (usage, the sudo password, what it does, password-protected sites, what is never uploaded, server requirements, rollback).
 - `new-statamic.sh`: copies the deployment files into new projects: `deploy_statamic.py` → `deploy.py`, `deploy.ini.example` → `deploy.ini.example`, `docs/DEPLOY_STATAMIC.md` → `docs/DEPLOY.md`. They're optional, like the docs: a warning if one is missing from the template.
 - Optional HTTP basic auth (commented out) in `nginx.conf.staging`, `nginx.statamic.staging`, `apache.conf.staging` and `apache.statamic.staging`, with the commands to create the password file. The Apache versions keep `/.well-known/` open for certbot, and in `apache.conf.staging` phpMyAdmin keeps its own password (`.htpasswd-pma`).

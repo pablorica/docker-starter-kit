@@ -1,0 +1,46 @@
+; deploy.ini - settings for deploy.py, one section per environment.
+; Copy to deploy.ini (never committed: it can hold passwords). deploy.py fills in
+; host and path the first time you run it, so this file is optional.
+; Values may be quoted. Lists: one per line (indented) or comma-separated.
+
+[staging]
+; SSH host or an alias from ~/.ssh/config (recommended: user, port and key live there)
+host = skelly-couch-staging
+; user = deploy
+; port = 22
+; ssh_key = ~/.ssh/id_ed25519
+
+; Project folder on the server (the one with docker-compose.yml and .env)
+path = /data/webs/skelly-couch
+
+; Health check. Empty site_url = WORDPRESS_HOME from the server's .env
+; site_url = https://beta.skelly-couch.tm-studio.co.uk
+health_paths = /, /homepage-prototype/, /work/rhodes-house/
+; Basic auth for the health check. Better: export DEPLOY_SITE_PASSWORD=... in your shell
+; site_user = tm-studio
+; site_password = '...'
+
+; Only deploy from this branch (default: none for staging, main for production)
+; branch =
+
+; sudo password, if the server asks for one. Better: export DEPLOY_SUDO_PASSWORD=...
+; sudo_password = '...'
+
+; owner = www-data:www-data
+; backup_dir = ~/deploy-backups
+; keep_backups = 5
+; upload_dir = ~/deploy-cache/skelly-couch-staging
+
+; Local build commands ({dir} = the theme folder of the deploy copy)
+; build_command = docker compose --profile dev run --rm -T node sh -lc "[ -x node_modules/.bin/vite ] || npm ci; npm run build"
+; composer_command = docker compose --profile tools run --rm -T -v {dir}:/build -w /build composer install --no-dev --optimize-autoloader --prefer-dist --no-interaction --no-progress
+
+; More project paths to deploy (committed files only), and patterns never to upload
+; extra_paths = wordpress/wp-content/mu-plugins/
+; extra_excludes = wordpress/wp-content/themes/codigo/resources/views/prototype/
+
+[production]
+host =
+path = /data/webs/skelly-couch
+branch = main
+health_paths = /
