@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ---
 
+## [0.9.0] - 2026-12-11
+
+### Added
+ - Environment Colours addon (`codigo/statamic-environment-colours`) in `statamic/addons/codigo/statamic-environment-colours`. The Control Panel gets a red top bar and a "● LIVE" badge on production, and a gold top bar and a "● STAGING" badge on staging, plus a coloured stripe on the login screen and "[LIVE]" / "[STAGING]" in the tab title. 
+
 ## [0.8.2] - 2026-12-09
 
 ### Added

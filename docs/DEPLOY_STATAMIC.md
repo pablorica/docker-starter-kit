@@ -113,3 +113,160 @@ python3 deploy.py --env production --rollback <backup-name>.tar.gz
 ```
 
 A rollback restores the code files, then runs the same server steps, including `composer install` from the restored `composer.lock`. Files added since the backup are not removed.
+
+
+
+## Deploying by hand (without deploy.py)
+
+These are the same steps `deploy.py` runs, for when you can't or don't want to use it. The examples use the staging server: `DigitalOceanTMServer` is the SSH host alias and `/data/webs/constructure` the server folder.
+
+### 1. On your computer: build and upload
+
+```bash
+cd ~/Dockers/constructure
+git status                                  # everything committed?
+docker compose exec -T node npm run build   # builds statamic/public/build
+
+# Upload to a copy in your home on the server. The live site isn't touched yet.
+# Only docker-compose.yml, docker/ and statamic/ are sent, without server-owned folders.
+rsync -rltz --checksum --delete --delete-excluded \
+  --exclude '/statamic/.env' --exclude '/statamic/.env.*' \
+  --exclude '/statamic/vendor/' --exclude '/statamic/node_modules/' --exclude '/statamic/storage/' \
+  --exclude '/statamic/bootstrap/cache/*.php' --exclude '/statamic/content/' --exclude '/statamic/users/' \
+  --exclude '/statamic/resources/users/' --exclude '/statamic/resources/forms/' \
+  --exclude '/statamic/public/assets/' --exclude '/statamic/public/img/' --exclude '/statamic/public/static/' \
+  --exclude '/statamic/public/storage' --exclude '/statamic/public/vendor/' --exclude '/statamic/public/hot' \
+  --exclude '/statamic/public/.well-known/' --exclude '/statamic/public/*.tar.gz' \
+  --exclude '/statamic/statamic_peak/' --exclude '/statamic/tests/' --exclude '.DS_Store' \
+  --include '/docker-compose.yml' --include '/docker/' --include '/statamic/' --exclude '/*' \
+  ./ DigitalOceanTMServer:deploy-cache/constructure-staging/
+```
+
+### 2. On the server: back up and copy into the live folder
+
+```bash
+ssh DigitalOceanTMServer
+sudo -i
+cd /data/webs/constructure
+
+# Back up the code (not content, uploads, vendor or .env files)
+mkdir -p /home/<you>/deploy-backups
+tar --exclude=./.git --exclude=./.env --exclude=./statamic/.env --exclude=./statamic/vendor \
+    --exclude=./statamic/node_modules --exclude=./statamic/storage --exclude=./statamic/content \
+    --exclude=./statamic/users --exclude=./statamic/public/assets --exclude=./statamic/public/img \
+    --exclude=./statamic/public/static --exclude=./statamic/public/vendor --exclude='./statamic/public/*.tar.gz' \
+    -czf /home/<you>/deploy-backups/constructure-staging-$(date +%Y%m%d-%H%M%S).tar.gz .
+
+# Preview, then copy. Never add --delete here: it would remove content, uploads and .env files.
+rsync -rlt --checksum --itemize-changes --dry-run /home/<you>/deploy-cache/constructure-staging/ ./
+rsync -rlt --checksum --itemize-changes /home/<you>/deploy-cache/constructure-staging/ ./
+```
+
+Then run the [server steps](#server-steps) below.
+
+To roll back, extract a backup over the folder (`tar -xzf /home/<you>/deploy-backups/<backup>.tar.gz -C /data/webs/constructure`) and run the server steps again.
+
+## Deploying with git on the server
+
+If the server folder is a clone of the repository, the server can pull the code itself, without uploading anything. Check with `git -C /data/webs/constructure status`.
+
+Git only brings what is committed. That's enough for Constructure:
+
+- **The front-end build must be committed.** `statamic/public/build/` is in git and the server doesn't build assets. Run `docker compose exec node npm run build` on your computer, commit `public/build/` with the change and push, before pulling on the server.
+- Git-ignored files on the server stay as they are: `.env`, `statamic/.env`, `docker-compose.override.yml`, `content/`, `users/`, `storage/`, `vendor/`, `public/assets/` and `public/index.php`.
+- Committed files under `content/`, `resources/forms/` and `resources/users/` **are** updated by a pull, unlike with `deploy.py`. If the server copy of one was edited in the Control Panel, the pull stops with "Your local changes would be overwritten". Decide which version to keep before going on.
+
+### One-time setup on the server
+
+```bash
+cd /data/webs/constructure
+# The chmod in the server steps changes file modes (e.g. deploy.py loses its x bit).
+# Without this, git sees every such file as modified.
+git config core.fileMode false
+```
+
+If git says "detected dubious ownership" (the files belong to www-data, not root), allow the folder once:
+
+```bash
+git config --global --add safe.directory /data/webs/constructure
+```
+
+### Credentials
+
+The repository is public, so `git pull origin main` needs no login.
+
+If it becomes private, don't put a token in the pull URL: it is saved in root's shell history and, while git runs, anyone on the server can see it in the process list (`ps`). Use a read-only **deploy key** instead:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/constructure_deploy -N '' -C 'constructure staging'
+cat ~/.ssh/constructure_deploy.pub   # add it in GitHub: repository Settings > Deploy keys (read-only)
+
+cat >> ~/.ssh/config <<'CONF'
+Host github-constructure
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/constructure_deploy
+  IdentitiesOnly yes
+CONF
+
+git remote set-url origin git@github-constructure:TsevdosMcNeil/constructure.git
+git pull origin main   # no password or token from now on
+```
+
+If you must use a token, make it a fine-grained, read-only token for this repository only, and start the command with a space so bash doesn't save it in the history (works when `HISTCONTROL` includes `ignorespace`, the Ubuntu default):
+
+```bash
+ git pull 'https://<user>:<token>@github.com/TsevdosMcNeil/constructure.git' main
+```
+
+### Each deploy
+
+```bash
+# On your computer first: build, commit (including statamic/public/build) and push
+
+ssh DigitalOceanTMServer
+sudo -i
+cd /data/webs/constructure
+git status --short        # should be empty: local edits on the server block the pull
+git log -1 --oneline      # note the current commit, to roll back to
+git pull origin main
+```
+
+Then run the [server steps](#server-steps).
+
+To roll back: `git reset --hard <commit>` (only tracked files change, content and `.env` files stay), then the server steps again.
+
+## Server steps
+
+After copying files by hand or pulling with git, run these as root (`sudo -i`) in the server folder. `deploy.py` runs the same.
+
+```bash
+cd /data/webs/constructure
+
+# Rebuild the containers if docker/ or a compose file changed (cached: quick when nothing did)
+docker compose up -d --build
+
+# Owner and permissions. .env files are left out: chmod 644 would make them readable by every user.
+docker compose exec -T -u root statamic sh -c 'mkdir -p vendor /tmp/composer && chown -R www-data:www-data vendor /tmp/composer'
+find . ! -name .env -exec chown -h www-data:www-data {} +
+find . -type d -exec chmod 755 {} +
+find . -type f ! -name .env -exec chmod 644 {} +
+
+# PHP dependencies and caches, as www-data (the PHP-FPM user), so new cache files stay writable
+docker compose exec -T -u www-data statamic composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction
+docker compose exec -T -u www-data statamic php artisan config:clear
+docker compose exec -T -u www-data statamic php artisan cache:clear
+docker compose exec -T -u www-data statamic php artisan view:clear
+docker compose exec -T -u www-data statamic php artisan route:clear
+docker compose exec -T -u www-data statamic php artisan optimize
+docker compose exec -T -u www-data statamic php please stache:warm
+docker compose exec -T -u www-data statamic php please static:clear
+
+# Re-execs PHP-FPM, dropping the shared-memory OPcache.
+# Needed when the server's .env has OPCACHE_VALIDATE_TIMESTAMPS=0, harmless otherwise.
+docker compose restart statamic
+```
+
+`composer install` matters whenever `statamic/composer.lock` changed. Without it, the new code runs with the old packages.
+
+Running the artisan commands as root (without `-u www-data`) creates cache files owned by root, which PHP then can't overwrite. If that happens, run the `chown` line again.
