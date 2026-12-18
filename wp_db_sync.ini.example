@@ -33,6 +33,18 @@ wp_command = wp
 docker_wp_command = docker compose run --rm -T wpcli
 
 
+# Optional arguments passed to WP-CLI database subcommands.
+# Leave empty by default. Only use flags supported by the relevant client.
+db_args =
+
+# Command-specific overrides: uncomment to replace db_args for that command.
+# An explicitly empty override disables inherited arguments.
+# db_check_args =
+# db_export_args =
+# db_import_args =
+# db_reset_args =
+# db_query_args =
+
 [local]
 
 # Local website URL, without a port.
@@ -51,3 +63,15 @@ project_dir = ~/Dockers/my-project
 # Replace wpcli with the appropriate Docker Compose service name.
 # IMPORTANT: verify that this command connects ONLY to a local database.
 wp_command = docker compose run --rm -T wpcli
+
+# Optional arguments passed to WP-CLI database subcommands.
+# Leave empty by default. Only use flags supported by the relevant client.
+db_args =
+
+# Command-specific overrides: uncomment to replace db_args for that command.
+# An explicitly empty override disables inherited arguments.
+# db_check_args =
+# db_export_args =
+# db_import_args =
+# db_reset_args =
+# db_query_args =

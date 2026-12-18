@@ -42,17 +42,27 @@ def export(cmd, destination, cwd=None):
         partial.unlink(missing_ok=True)
 
 
-def restore(wp, folder, backup):
+def get_db_args(config, section, command):
+    """Command-specific arguments override general arguments, even if empty."""
+    return shlex.split(config.get(section, f'db_{command}_args',
+                                  fallback=config.get(section, 'db_args', fallback='')))
+
+
+def build_db_command(config, section, wp, command, *args):
+    return [*wp, 'db', command, *args, *get_db_args(config, section, command)]
+
+
+def restore(config, wp, folder, backup):
     # Reset is necessary to remove local-only tables as well.
-    run(wp + ['db', 'reset', '--yes'], cwd=folder)
+    run(build_db_command(config, 'local', wp, 'reset', '--yes'), cwd=folder)
     with gzip.open(backup, 'rb') as sql:
-        with subprocess.Popen(wp + ['db', 'import', '-'], cwd=folder, stdin=subprocess.PIPE) as proc:
+        with subprocess.Popen(build_db_command(config, 'local', wp, 'import', '-'), cwd=folder, stdin=subprocess.PIPE) as proc:
             import shutil
             shutil.copyfileobj(sql, proc.stdin)
             proc.stdin.close()
             if proc.wait():
                 raise RuntimeError('Database import failed')
-    run(wp + ['db', 'check'], cwd=folder)
+    run(build_db_command(config, 'local', wp, 'check'), cwd=folder)
 
 
 def main():
@@ -80,12 +90,14 @@ def main():
             raise ValueError('Invalid port')
         target += f':{port}'
     remote_wp = shlex.split(prod['docker_wp_command'] if docker else prod['wp_command'])
-    remote = 'cd ' + shlex.quote(prod['project_dir']) + ' && ' + shlex.join(remote_wp + ['db','export','-','--quiet','--add-drop-table'])
+    remote = 'cd ' + shlex.quote(prod['project_dir']) + ' && ' + shlex.join(build_db_command(cfg, 'production', remote_wp, 'export', '-', '--quiet', '--add-drop-table'))
     host = prod['ssh_host']
     if not host or host.startswith('-') or any(c.isspace() for c in host):
         raise ValueError('Use an SSH host alias, not a full command')
+    for command in ('check', 'export', 'import', 'reset', 'query'):
+        get_db_args(cfg, 'local', command)
     print(f'Production: {source} ({host})\nLocal: {folder}\nURL replacement: {target if replace else "disabled"}')
-    run(wp + ['db','check'], cwd=folder)
+    run(build_db_command(cfg, 'local', wp, 'check'), cwd=folder)
     run(wp + ['config','get','DB_HOST'], cwd=folder)
     run(wp + ['config','get','DB_NAME'], cwd=folder)
     print('Verify the displayed database host/name belong to your LOCAL database, not production.')
@@ -100,18 +112,18 @@ def main():
     print('Exporting production over SSH...')
     export(['ssh','-T',host,remote], production)
     print('Backing up local database...')
-    export(wp + ['db','export','-','--quiet','--add-drop-table'], previous, folder)
+    export(build_db_command(cfg, 'local', wp, 'export', '-', '--quiet', '--add-drop-table'), previous, folder)
     print(f'Local recovery backup: {previous}')
     try:
-        restore(wp, folder, production)
+        restore(cfg, wp, folder, production)
         if replace:
             # Replace origins without trailing slash to cover both URL forms.
             run(wp + ['search-replace',source,target,'--all-tables-with-prefix','--precise','--skip-columns=guid','--report-changed-only','--skip-plugins','--skip-themes'], cwd=folder)
-        run(wp + ['db','check'], cwd=folder)
+        run(build_db_command(cfg, 'local', wp, 'check'), cwd=folder)
     except (Exception, KeyboardInterrupt):
         print(f'Import/replacement interrupted or failed. Recovery backup: {previous}', file=sys.stderr)
         if ask('Restore previous local database?', True):
-            restore(wp, folder, previous)
+            restore(cfg, wp, folder, previous)
         raise
     print(f'Sync complete.\nProduction backup: {production}\nPrevious local backup: {previous}')
     print('WP_HOME / WP_SITEURL constants are not modified. Check effective URLs and local integrations before browsing.')

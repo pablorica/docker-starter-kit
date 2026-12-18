@@ -97,6 +97,19 @@ wp_command = wp
 # -T disables pseudo-terminal allocation for database streaming.
 docker_wp_command = docker compose run --rm -T wpcli
 
+
+# Optional arguments passed to WP-CLI database subcommands.
+# Leave empty by default. Only use flags supported by the relevant client.
+db_args =
+
+# Command-specific overrides: uncomment to replace db_args for that command.
+# An explicitly empty override disables inherited arguments.
+# db_check_args =
+# db_export_args =
+# db_import_args =
+# db_reset_args =
+# db_query_args =
+
 [local]
 
 # Local website URL, without a port.
@@ -115,6 +128,18 @@ project_dir = ~/Dockers/my-project
 # Replace wpcli with the appropriate Docker Compose service name.
 # IMPORTANT: verify that this command connects ONLY to a local database.
 wp_command = docker compose run --rm -T wpcli
+
+# Optional arguments passed to WP-CLI database subcommands.
+# Leave empty by default. Only use flags supported by the relevant client.
+db_args =
+
+# Command-specific overrides: uncomment to replace db_args for that command.
+# An explicitly empty override disables inherited arguments.
+# db_check_args =
+# db_export_args =
+# db_import_args =
+# db_reset_args =
+# db_query_args =
 ```
 
 | Setting | Description |
@@ -131,6 +156,10 @@ wp_command = docker compose run --rm -T wpcli
 | `local.wp_command` | Local WP-CLI command, beginning with `docker compose`. |
 
 Use distinct production and local hostnames. The script expects origins, not URLs with subdirectory paths, queries or fragments. The service name `wpcli` is only an example and may be changed to suit your Compose setup.
+
+### Optional database client arguments
+
+Both sections accept `db_args` and `db_<command>_args` for `check`, `export`, `import`, `reset` and `query`. Command-specific values replace (not append to) the general value. An explicit empty value disables inheritance; omitted values inherit. Arguments are parsed with `shlex.split`, not executed as shell code. Existing INI files need no changes. Only production export is used remotely; the current workflow does not invoke `db query`. Local backup, reset, import, checks and recovery all use the same argument builder. Non-database commands are unchanged. Use trusted configuration files and client-compatible flags only; do not override database connection targets.
 
 ### SSH configuration
 
@@ -309,6 +338,24 @@ Check the frontend, WordPress admin, media links and representative pages. Confi
 | Missing media or styles | Database sync does not copy files; check uploads, code, assets and caches. |
 | Unexpected URLs remain | Review protocol variants, escaped URLs, other domains and tables outside the WordPress prefix. |
 
+### MariaDB client TLS certificate verification failure
+
+If `wp db check` reports error 2026 or an untrusted certificate in an isolated local Docker environment, test:
+
+```bash
+docker compose run --rm -T wpcli db check --skip-ssl-verify-server-cert
+```
+
+If successful, configure the local section (no Docker changes required):
+
+```ini
+[local]
+# Add to the existing section, retaining its other settings.
+db_args = --skip-ssl-verify-server-cert
+```
+
+Alternatively set only `db_check_args` if other commands do not need or support the flag. The utility never disables certificate verification automatically. Disabling verification weakens protection against impersonation; use trusted certificates on production. Test export and query non-destructively, and test reset/import/recovery on a disposable database before regular use.
+
 ## 13. Implementation notes
 
 The Python script uses `argparse`, `configparser`, `subprocess`, `gzip`, `pathlib`, `shlex`, `datetime`, `urllib.parse` and other standard-library modules.
@@ -316,6 +363,7 @@ The Python script uses `argparse`, `configparser`, `subprocess`, `gzip`, `pathli
 - `ask()` handles yes/no prompts and defaults.
 - `run()` executes commands and raises on non-zero exit status.
 - `export()` streams SQL into a gzip backup, using a temporary partial file.
+- `get_db_args()` resolves per-command overrides and `build_db_command()` constructs database commands.
 - `restore()` resets the local database, streams decompressed SQL into WP-CLI and checks the database.
 - `main()` reads configuration, validates origins and commands, orchestrates the workflow and offers recovery.
 
@@ -324,6 +372,8 @@ Local commands are executed as argument lists without a shell. Remote command ar
 ## 14. Current status and testing
 
 The initial implementation has been created and its Python syntax and CLI argument handling were previously checked. It has not been verified end-to-end against a real SSH server and Docker database in this development session. Test against a disposable local environment before using it on valuable development data.
+
+The configurable-argument update has been tested with local Python command-construction tests. In a real local MariaDB 11.8.9 client / MySQL 8.0.36 server environment, check, export and query accepted the TLS flag; reset and import remain unverified.
 
 Suggested acceptance tests:
 
