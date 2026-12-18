@@ -1,0 +1,53 @@
+# ============================================================
+# WP Database Sync - Example project configuration
+# ============================================================
+# Copy this file to projects/my-project.ini and update the values.
+# Run: python3 wp_db_sync.py projects/my-project.ini
+# Lines starting with # are comments.
+
+[production]
+
+# Public URL of the production WordPress website.
+url = https://example.com/
+
+# SSH alias defined in ~/.ssh/config, or user@hostname.
+# Test the connection first: ssh my-production-server
+ssh_host = my-production-server
+
+# Absolute path to the remote project directory.
+# For non-Docker projects, use the WordPress installation directory.
+# For Docker projects, use the directory from which Docker Compose runs.
+project_dir = /path/to/production/project
+
+# Whether production runs in Docker: yes or no.
+# This is the default answer to the interactive Docker question.
+docker = no
+
+# WP-CLI command used when production does not run in Docker.
+# Adjust if WP-CLI requires a custom executable or additional arguments.
+wp_command = wp
+
+# WP-CLI command used when production runs in Docker.
+# Replace wpcli with the appropriate Docker Compose service name.
+# -T disables pseudo-terminal allocation for database streaming.
+docker_wp_command = docker compose run --rm -T wpcli
+
+
+[local]
+
+# Local website URL, without a port.
+# The script asks whether to replace production URLs with this URL.
+url = https://my-project.localhost
+
+# Local web server port (not the database port).
+# Used only if you choose to include the port in URL replacement.
+port = 8443
+
+# Path to the local Docker Compose project directory.
+# The ~ character represents your local home directory.
+project_dir = ~/Dockers/my-project
+
+# WP-CLI command for the local Docker environment.
+# Replace wpcli with the appropriate Docker Compose service name.
+# IMPORTANT: verify that this command connects ONLY to a local database.
+wp_command = docker compose run --rm -T wpcli

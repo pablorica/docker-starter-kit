@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ---
 
+## [0.9.1] - 2026-12-18
+
+### Added
+
+ - **Synchronisation of remote/local databases** A reusable, interactive Python CLI utility for copying a production WordPress database to a local Docker Compose development environment over SSH.
+
+
 ## [0.9.0] - 2026-12-11
 
 ### Added

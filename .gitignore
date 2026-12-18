@@ -201,6 +201,9 @@ wordpress/wp-content/themes/*
 !deploy_statamic.py
 !deploy_wordpress.py
 
+#Database tools
+!wp_db_sync.py
+
 # Wordpress: track these mu-plugins, plugins, and themes
 !env.wordpress
 

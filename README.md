@@ -2,7 +2,7 @@
 A clean starter application you can copy/paste and reuse for Docker projects. its ready for Wordpress and Laravel
 
 
-[![version](https://img.shields.io/badge/version-0.9.0-blue.svg)](https://semver.org)
+[![version](https://img.shields.io/badge/version-0.9.1-blue.svg)](https://semver.org)
 
 
 ## Staging Server
@@ -255,7 +255,13 @@ cd /default.localhost/wp-content/themes/wp-codigo-ltv/_database
 
 mysqldump -u root -proot default | gzip > wp-codigo-ltv.sql.gz
 ```
+---
 
+##  Synchronisation of remote/local databases
+
+A reusable, interactive Python CLI utility for copying a production WordPress database to a local Docker Compose development environment over SSH.
+
+[WP Database Sync](docs/WP_Database_Sync.md)
 
 ---
 
