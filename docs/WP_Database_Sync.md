@@ -100,6 +100,7 @@ docker_wp_command = docker compose run --rm -T wpcli
 
 # Optional arguments passed to WP-CLI database subcommands.
 # Leave empty by default. Only use flags supported by the relevant client.
+# Never put database-only flags such as --skip-ssl in wp_command.
 db_args =
 
 # Command-specific overrides: uncomment to replace db_args for that command.
@@ -131,6 +132,7 @@ wp_command = docker compose run --rm -T wpcli
 
 # Optional arguments passed to WP-CLI database subcommands.
 # Leave empty by default. Only use flags supported by the relevant client.
+# Never put database-only flags such as --skip-ssl in wp_command.
 db_args =
 
 # Command-specific overrides: uncomment to replace db_args for that command.
@@ -140,6 +142,20 @@ db_args =
 # db_import_args =
 # db_reset_args =
 # db_query_args =
+
+# Local compatibility recipe (tested with MariaDB client 11.8.9 / MySQL 8.0.36).
+# If needed, REPLACE the corresponding settings above; do not add duplicate keys.
+# UID/GID 33:33 is commonly www-data; verify it suits your project.
+# wp_command = docker compose run --rm -T -u 33:33 wpcli
+# db_args =
+# db_check_args = --skip-ssl
+# db_export_args = --skip-ssl
+# db_query_args = --skip-ssl
+# db_reset_args =
+# db_import_args =
+# This disables TLS for selected commands: isolated local databases ONLY.
+# Test check, export and query before syncing; test reset/import on a disposable DB.
+# Never use --skip-ssl as a global WP-CLI option or apply it to production.
 ```
 
 | Setting | Description |
@@ -265,9 +281,9 @@ Every successful pair of exports creates two timestamped gzip files under `backu
 20261218-131500-123456-local-before.sql.gz
 ```
 
-The production backup can be reused for another local import. The local-before backup is the recovery point. If an import or replacement fails or is interrupted, the script prompts to restore the local-before backup (default: yes). Recovery itself can fail, so retain the backup until verification is complete.
+The production backup can be reused for another local import. The actual backup directory is printed by the script; use that path if it differs from the example. The local-before backup is the recovery point. If an import or replacement fails or is interrupted, the script prompts to restore the local-before backup (default: yes). Recovery itself can fail, so retain the backup until verification is complete.
 
-For manual recovery, first verify the target is your dedicated local database and test the gzip archive:
+For manual recovery, adapt every command below to your configured `wp_command` and command-specific arguments (see troubleshooting). First verify the target is your dedicated local database and test the gzip archive:
 
 ```bash
 gzip -t /absolute/path/to/local-before.sql.gz
@@ -340,21 +356,52 @@ Check the frontend, WordPress admin, media links and representative pages. Confi
 
 ### MariaDB client TLS certificate verification failure
 
-If `wp db check` reports error 2026 or an untrusted certificate in an isolated local Docker environment, test:
+A real synchronisation succeeded with MariaDB client 11.8.9 and MySQL server 8.0.36 using the following local-only configuration. No Docker image or Compose changes were required.
 
-```bash
-docker compose run --rm -T wpcli db check --skip-ssl-verify-server-cert
-```
+Typical symptoms:
 
-If successful, configure the local section (no Docker changes required):
+- `mariadb-check: Got error: 2026: TLS/SSL error: Certificate verification failure: The certificate is NOT trusted.`
+- `WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.` This is a warning, not necessarily a failed export; check the exit status.
+- `Error: Parameter errors: unknown --skip-ssl-verify-server-cert parameter` when a database subcommand does not support the flag.
+- `Error: Parameter errors: unknown --skip-ssl parameter` during `config get DB_HOST` when a database-only flag was placed in `wp_command`.
+
+#### Confirmed local compatibility configuration
+
+Replace the corresponding settings in the existing `[local]` section (do not duplicate keys):
 
 ```ini
 [local]
-# Add to the existing section, retaining its other settings.
-db_args = --skip-ssl-verify-server-cert
+wp_command = docker compose run --rm -T -u 33:33 wpcli
+db_args =
+db_check_args = --skip-ssl
+db_export_args = --skip-ssl
+db_query_args = --skip-ssl
+db_reset_args =
+db_import_args =
 ```
 
-Alternatively set only `db_check_args` if other commands do not need or support the flag. The utility never disables certificate verification automatically. Disabling verification weakens protection against impersonation; use trusted certificates on production. Test export and query non-destructively, and test reset/import/recovery on a disposable database before regular use.
+Keep the other local settings unchanged. UID/GID 33:33 is commonly `www-data`; verify the correct user for your image. Changing the user alone did not fix the TLS error. `--allow-root` was not needed in the successful configuration. Do not put `--skip-ssl` or `--skip-ssl-verify-server-cert` in `wp_command`, and avoid setting them in general `db_args`: reset/import and non-database commands may reject them. An explicitly empty override suppresses inherited arguments. The script does not use `db query` internally, but supports its argument setting.
+
+`--skip-ssl` disables TLS for the selected client operations. Use only for an isolated, trusted local database; keep production certificate verification enabled. The generic template leaves all workarounds disabled by default. Other client versions may need different flags or trusted certificates.
+
+#### Non-destructive preflight for a new project
+
+Run from the local Compose project directory. First try the normal commands without TLS flags; if needed, test the exact compatibility commands below (adjust the service and user to your project):
+
+```bash
+docker compose run --rm -T -u 33:33 wpcli config get DB_HOST
+docker compose run --rm -T -u 33:33 wpcli config get DB_NAME
+docker compose run --rm -T -u 33:33 wpcli db check --skip-ssl
+docker compose run --rm -T -u 33:33 wpcli db query 'SELECT VERSION();' --skip-ssl
+docker compose run --rm -T -u 33:33 wpcli db export - --quiet --add-drop-table --skip-ssl > /dev/null
+echo $?
+```
+
+Verify the host and database name are local, the check succeeds and the export exits with status 0. Check client version with `docker compose run --rm -T --entrypoint mariadb wpcli --version` if available. The alternative `--skip-ssl-verify-server-cert` worked for check/export/query in the tested environment but was rejected by a later operation when applied globally. Test reset/import and recovery only against a disposable database before using a new environment; the preflight does not prove destructive command compatibility.
+
+#### If synchronisation fails
+
+A failure during `config get` or the initial check occurs before reset. A failure after the recovery backup is created may leave the database reset or partially imported. Keep the original backup, inspect `SHOW TABLES;` using the working query flags, and verify the archive with `gzip -t /path/to/local-before.sql.gz`. Do not blindly rerun or reset. Restore the verified original backup if necessary, using the configured local command and per-command flags (including the check flag). Never apply TLS workarounds to production automatically.
 
 ## 13. Implementation notes
 
@@ -371,9 +418,7 @@ Local commands are executed as argument lists without a shell. Remote command ar
 
 ## 14. Current status and testing
 
-The initial implementation has been created and its Python syntax and CLI argument handling were previously checked. It has not been verified end-to-end against a real SSH server and Docker database in this development session. Test against a disposable local environment before using it on valuable development data.
-
-The configurable-argument update has been tested with local Python command-construction tests. In a real local MariaDB 11.8.9 client / MySQL 8.0.36 server environment, check, export and query accepted the TLS flag; reset and import remain unverified.
+The Python syntax, CLI handling and configurable argument construction were previously checked. On 18 December 2026, a real end-to-end synchronisation succeeded from a non-Docker production server to local Docker using the compatibility configuration above. Production export, local backup, reset, import and final database check completed successfully, and both backup paths were reported. Optional URL replacement, recovery restoration and Docker-based production export remain independently unverified. Test each new environment before regular use.
 
 Suggested acceptance tests:
 

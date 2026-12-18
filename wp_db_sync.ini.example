@@ -35,6 +35,7 @@ docker_wp_command = docker compose run --rm -T wpcli
 
 # Optional arguments passed to WP-CLI database subcommands.
 # Leave empty by default. Only use flags supported by the relevant client.
+# Never put database-only flags such as --skip-ssl in wp_command.
 db_args =
 
 # Command-specific overrides: uncomment to replace db_args for that command.
@@ -66,6 +67,7 @@ wp_command = docker compose run --rm -T wpcli
 
 # Optional arguments passed to WP-CLI database subcommands.
 # Leave empty by default. Only use flags supported by the relevant client.
+# Never put database-only flags such as --skip-ssl in wp_command.
 db_args =
 
 # Command-specific overrides: uncomment to replace db_args for that command.
@@ -75,3 +77,17 @@ db_args =
 # db_import_args =
 # db_reset_args =
 # db_query_args =
+
+# Local compatibility recipe (tested with MariaDB client 11.8.9 / MySQL 8.0.36).
+# If needed, REPLACE the corresponding settings above; do not add duplicate keys.
+# UID/GID 33:33 is commonly www-data; verify it suits your project.
+# wp_command = docker compose run --rm -T -u 33:33 wpcli
+# db_args =
+# db_check_args = --skip-ssl
+# db_export_args = --skip-ssl
+# db_query_args = --skip-ssl
+# db_reset_args =
+# db_import_args =
+# This disables TLS for selected commands: isolated local databases ONLY.
+# Test check, export and query before syncing; test reset/import on a disposable DB.
+# Never use --skip-ssl as a global WP-CLI option or apply it to production.
